@@ -367,8 +367,8 @@ a{color:var(--text)} a:hover,.ra a:hover{color:var(--a)}
 .fx .fx-w.fx-w{background-color:transparent!important;background-image:none!important;border-color:transparent!important;box-shadow:none!important;
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important;outline:1px dashed rgba(91,209,255,.5)!important;outline-offset:-1px}
 .fx img.fx-w,.fx video.fx-w,.fx canvas.fx-w,.fx iframe.fx-w,.fx svg.fx-w{filter:grayscale(1) brightness(.45) contrast(1.3);opacity:.5}
-.fx .fx-s.fx-s{transition:background-color .9s ease,border-color .9s ease,box-shadow .9s ease,outline-color .9s ease,filter .9s ease,opacity .9s ease!important;outline:1px dashed rgba(91,209,255,0)}
-.fw{transition:color .6s ease,-webkit-text-stroke-color .6s ease}
+.fx .fx-s.fx-s{transition:background-color .55s ease,border-color .55s ease,box-shadow .55s ease,outline-color .55s ease,filter .55s ease,opacity .55s ease!important;outline:1px dashed rgba(91,209,255,0)}
+.fw{transition:color .4s ease,-webkit-text-stroke-color .4s ease}
 .fx .fw.fi{color:transparent!important;-webkit-text-fill-color:transparent;-webkit-text-stroke:max(.7px,.014em) #5BD1FF}
 .fx .fw.fo{-webkit-text-stroke:max(.7px,.014em) rgba(91,209,255,0)}
 :focus-visible{outline:2px solid var(--a);outline-offset:3px}
@@ -1310,7 +1310,7 @@ window.TRACKERS = {
         var p = parts[i]; if (!p) continue;
         if (/^\s+$/.test(p)) { frag.appendChild(document.createTextNode(p)); continue; }
         var w = document.createElement('span'); w.className = 'fw fx-p'; w.textContent = p; frag.appendChild(w);
-        if (!chunk || chunk.box !== q.box || chunk.parent !== q.el || chunk.words.length >= 6) {
+        if (!chunk || chunk.box !== q.box || chunk.parent !== q.el || chunk.words.length >= 3) {
           chunk = { chunk: true, box: q.box, parent: q.el, S: S, words: [], agent: null, done: false, y0: 0 };
           if (q.box) q.box.kids++; S.units.push(chunk);
         }
@@ -1354,6 +1354,11 @@ window.TRACKERS = {
     if (s < w) return [R.x + w - s, R.y + h]; s -= w;
     return [R.x, R.y + h - Math.min(s, h)];
   }
+  function easeBack(t) { var k = 1.25; t -= 1; return 1 + t * t * ((k + 1) * t + k); }
+  function dragPt(g) {
+    var A0 = perim(g.B.R, g.a), B0 = perim(g.B.R, g.b), e = easeBack(g.p);
+    return [A0[0] + (B0[0] - A0[0]) * e, A0[1] + (B0[1] - A0[1]) * e];
+  }
   var live = [], sweeps = [], sparks = [], inks = [];
   var WQ = [];   // DOM writes are queued and flushed at the end of the frame, so all reads share one style/layout pass
   function cls(el, add, rem) { WQ.push(el, add, rem); }
@@ -1361,27 +1366,29 @@ window.TRACKERS = {
     B.state = 1;
     if (!B.el.isConnected) { wire(B); return; }
     B.R = rectOf(B.el, B.S.fixed);
-    var L = 2 * (B.R.w + B.R.h), k = Math.max(1, Math.min(4, Math.round(L / 700)));
-    B.L = L; B.segs = []; B.segDone = 0;
-    for (var i = 0; i < k; i++) B.segs.push({ seg: true, B: B, a: i * L / k, len: L / k, p: 0, agent: null, done: false, on: false });
+    var R = B.R, c = Math.random() < .7 ? 0 : Math.floor(Math.random() * 4);   // usually drag from the top-left, sometimes another corner
+    var off = [0, R.w, R.w + R.h, 2 * R.w + R.h];
+    B.segs = [{ seg: true, B: B, c: c, a: off[c], b: off[(c + 2) % 4], p: 0, agent: null, done: false, on: false, t0: 0,
+                dur: Math.max(.2, Math.min(.42, .16 + Math.hypot(R.w, R.h) / 3200)) }];
+    B.segDone = 0;
     live.push(B);
   }
   function wire(B) {
     B.state = 2; B.wiredAt = now;
     cls(B.el, 'fx-w', 'fx-p');
-    if (!B.kids) B.solidAt = now + .3;
+    if (!B.kids) B.solidAt = now + .18;
   }
   function solid(B) {
     B.state = 3; B.solidAt = 0;
     var el = B.el; cls(el, 'fx-s', 'fx-w');
-    setTimeout(function () { el.classList.remove('fx-s'); }, 1000);
+    setTimeout(function () { el.classList.remove("fx-s"); }, 650);
     if (B.R && el.isConnected) sweeps.push({ R: B.R, fixed: B.S.fixed, t0: now });
     B.S.done++;
-    if (B.parent && !--B.parent.kids && B.parent.state === 2) B.parent.solidAt = now + .15;
+    if (B.parent && !--B.parent.kids && B.parent.state === 2) B.parent.solidAt = now + .08;
   }
   function chunkDone(C) {
     C.done = true; C.agent = null; C.S.done++;
-    if (C.box && !--C.box.kids && C.box.state === 2) C.box.solidAt = now + .2;
+    if (C.box && !--C.box.kids && C.box.state === 2) C.box.solidAt = now + .1;
   }
 
   var onJobs = [], offJobs = [];
@@ -1455,16 +1462,14 @@ window.TRACKERS = {
       var pref3 = a.i % 4 === 0 && T && T.building();
       if (!(pref3 && take3D(a)) && !takeDomJob(a)) take3D(a);
     }
-    if (a.kind === 1) {                       // trace a stretch of a box outline
-      var g = a.job, B = g.B, fx = B.S.fixed;
+    if (a.kind === 1) {                       // click a corner and drag the box out to the opposite one
+      var g = a.job, B = g.B, fx = B.S.fixed, p0 = perim(B.R, g.a);
       if (!g.on) {
-        var p0 = perim(B.R, g.a);
-        if (steer(a, p0[0], sy(p0[1], fx), 1800, 12, dt) < 10) g.on = true;
+        if (steer(a, p0[0], sy(p0[1], fx), 2400, 14, dt) < 9) { g.on = true; g.t0 = now; spark(p0[0], sy(p0[1], fx), 0); }
       } else {
-        g.p = Math.min(1, g.p + dt / Math.max(.3, Math.min(1, g.len / 850)));
-        var ph = perim(B.R, g.a + g.p * g.len);
-        steer(a, ph[0], sy(ph[1], fx), 3000, 30, dt);
-        if (g.p >= 1) { g.done = true; g.agent = null; spark(a.x, a.y, 0); free(a); if (++B.segDone === B.segs.length) wire(B); }
+        g.p = Math.min(1, (now - g.t0) / g.dur);
+        var cur = dragPt(g); a.x = cur[0]; a.y = sy(cur[1], fx); a.vx = a.vy = 0;
+        if (g.p >= 1) { g.done = true; g.agent = null; free(a); if (++B.segDone === B.segs.length) wire(B); }
       }
     } else if (a.kind === 2) {                // write a run of words
       var C = a.job, w = C.words[a.wi];
@@ -1473,9 +1478,9 @@ window.TRACKERS = {
       if (!a.wr) { var r = w.getBoundingClientRect(); a.wr = { x0: r.left, x1: r.right, y: r.top + r.height * .55 + (C.S.fixed ? 0 : scrollY), n: w.textContent.length, u: -1 }; }
       var wy = sy(a.wr.y, C.S.fixed);
       if (a.wr.u < 0) {                       // fly to the start of the word
-        if (steer(a, a.wr.x0, wy, 1300, 13, dt) < 9) { a.wr.u = 0; WQ.push(w, '=fw fi', null); inks.push([w, now, 0]); }
+        if (steer(a, a.wr.x0, wy, 2000, 15, dt) < 9) { a.wr.u = 0; WQ.push(w, '=fw fi', null); inks.push([w, now, 0]); }
       } else {                                // pen down: sweep across it as it's drawn
-        a.wr.u = Math.min(1, a.wr.u + dt / (.05 + a.wr.n * .028));
+        a.wr.u = Math.min(1, a.wr.u + dt / (.03 + a.wr.n * .016));
         steer(a, a.wr.x0 + (a.wr.x1 - a.wr.x0) * a.wr.u, wy, 4000, 40, dt);
         if (a.wr.u >= 1) {
           if (Math.random() < .3) spark(a.x, a.y, 0);
@@ -1513,7 +1518,7 @@ window.TRACKERS = {
 
     // blueprint guides
     for (var i = guides.length - 1; i >= 0; i--) {
-      var g = guides[i], age = now - g.t0, al = .22 * Math.min(1, age * 4) * (1 - age / 2.6);
+      var g = guides[i], age = now - g.t0, al = .22 * Math.min(1, age * 5) * (1 - age / 1.8);
       if (al <= 0) { guides.splice(i, 1); continue; }
       ctx.strokeStyle = 'rgba(91,209,255,' + al + ')'; ctx.lineWidth = 1; ctx.setLineDash([3, 7]); ctx.beginPath();
       g.xs.forEach(function (x) { ctx.moveTo(x + .5, 0); ctx.lineTo(x + .5, H); });
@@ -1526,19 +1531,39 @@ window.TRACKERS = {
       var B = live[i], R = rr(B.R, B.S.fixed);
       if (R.y > H + 40 || R.y + R.h < -40) { if (B.state >= 2 && now - B.wiredAt > .6) live.splice(i, 1); continue; }
       if (B.state === 1) {
-        ctx.strokeStyle = 'rgba(140,220,255,.95)'; ctx.lineWidth = 1.25; ctx.beginPath();
-        for (var k = 0; k < B.segs.length; k++) { var sg = B.segs[k]; if (sg.p > 0) pathPerim(R, sg.a, sg.a + sg.p * sg.len); }
-        ctx.stroke();
-        ctx.fillStyle = 'rgba(91,209,255,.6)'; ctx.fillText(Math.round(R.w) + ' × ' + Math.round(R.h), R.x, R.y - 4);
+        var sg = B.segs[0]; if (!sg.on) continue;
+        var A0 = perim(B.R, sg.a), cp = dragPt(sg), ax = A0[0], ay = sy(A0[1], B.S.fixed), cx = cp[0], cy = sy(cp[1], B.S.fixed);
+        var x0 = Math.min(ax, cx), y0 = Math.min(ay, cy), rw = Math.abs(cx - ax), rh = Math.abs(cy - ay);
+        // the marquee: translucent fill + crisp edge
+        ctx.fillStyle = 'rgba(91,209,255,.10)'; ctx.fillRect(x0, y0, rw, rh);
+        ctx.strokeStyle = 'rgba(140,220,255,.95)'; ctx.lineWidth = 1; ctx.strokeRect(Math.round(x0) + .5, Math.round(y0) + .5, Math.round(rw), Math.round(rh));
+        // anchor crosshair where the click landed
+        ctx.strokeStyle = 'rgba(200,240,255,.8)'; ctx.beginPath(); ctx.moveTo(ax - 5, ay); ctx.lineTo(ax + 5, ay); ctx.moveTo(ax, ay - 5); ctx.lineTo(ax, ay + 5); ctx.stroke();
+        // live size readout riding with the cursor, like a design tool
+        var lab = Math.round(rw) + ' × ' + Math.round(rh), tw = ctx.measureText(lab).width + 10;
+        var lx = cx + (cx >= ax ? 8 : -tw - 8), ly = cy + (cy >= ay ? 8 : -24);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = 'rgba(91,209,255,.92)'; ctx.fillRect(lx, ly, tw, 16);
+        ctx.fillStyle = '#05070D'; ctx.textBaseline = 'middle'; ctx.fillText(lab, lx + 5, ly + 8.5); ctx.textBaseline = 'bottom';
+        ctx.globalCompositeOperation = 'lighter';
       } else {
-        var f = 1 - (now - B.wiredAt) / .6;
+        // released: the frame snaps in and shows its selection handles for a moment
+        var f = 1 - (now - B.wiredAt) / .4;
         if (f <= 0) { live.splice(i, 1); continue; }
-        ctx.strokeStyle = 'rgba(160,230,255,' + f + ')'; ctx.lineWidth = 1 + f; ctx.beginPath(); ctx.rect(R.x + .5, R.y + .5, R.w - 1, R.h - 1); ctx.stroke();
+        ctx.strokeStyle = 'rgba(160,230,255,' + f + ')'; ctx.lineWidth = 1; ctx.strokeRect(Math.round(R.x) + .5, Math.round(R.y) + .5, Math.round(R.w) - 1, Math.round(R.h) - 1);
+        ctx.globalCompositeOperation = 'source-over';
+        var hx = [R.x, R.x + R.w / 2, R.x + R.w], hy = [R.y, R.y + R.h / 2, R.y + R.h];
+        for (var u = 0; u < 3; u++) for (var v = 0; v < 3; v++) {
+          if (u === 1 && v === 1) continue;
+          ctx.fillStyle = 'rgba(5,7,13,' + f + ')'; ctx.fillRect(hx[u] - 3, hy[v] - 3, 6, 6);
+          ctx.strokeStyle = 'rgba(91,209,255,' + f + ')'; ctx.strokeRect(hx[u] - 2.5, hy[v] - 2.5, 5, 5);
+        }
+        ctx.globalCompositeOperation = 'lighter';
       }
     }
     // paint sweeps
     for (i = sweeps.length - 1; i >= 0; i--) {
-      var s = sweeps[i], p = (now - s.t0) / .65;
+      var s = sweeps[i], p = (now - s.t0) / .45;
       if (p >= 1) { sweeps.splice(i, 1); continue; }
       R = rr(s.R, s.fixed); var e = 1 - Math.pow(1 - p, 3), yy = R.y + R.h * e;
       ctx.fillStyle = 'rgba(91,209,255,' + (.07 * (1 - p)) + ')'; ctx.fillRect(R.x, R.y, R.w, yy - R.y);
@@ -1586,8 +1611,8 @@ window.TRACKERS = {
     for (var i = 0; i < N; i++) { A[i].h = Math.max(0, A[i].h - dt * 2.5); agentStep(A[i], dt); }
     for (i = inks.length - 1; i >= 0; i--) {   // outline → ink → plain text
       var k = inks[i], age = now - k[1];
-      if (!k[2] && age > .32) { WQ.push(k[0], '=fw fo', null); k[2] = 1; }
-      else if (k[2] && age > 1) { WQ.push(k[0], '=', null); inks.splice(i, 1); }
+      if (!k[2] && age > .2) { WQ.push(k[0], '=fw fo', null); k[2] = 1; }
+      else if (k[2] && age > .65) { WQ.push(k[0], '=', null); inks.splice(i, 1); }
     }
     // HUD readout: the newest chapter still under construction
     F.task = ''; F.progress = 0;
