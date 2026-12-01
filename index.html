@@ -273,6 +273,11 @@ a{color:var(--text)} a:hover,.ra a:hover{color:var(--a)}
 .hud-row b{font-family:var(--disp);font-weight:600;font-size:18px;color:var(--a);letter-spacing:0}
 .hud-note{margin-top:6px;line-height:1.5}
 .hud-tel{display:flex;justify-content:space-between;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.hud-sw{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-top:8px;letter-spacing:.08em}
+.hud-sw b{color:var(--b);font-weight:500}
+.hud-sw #hud-bp{color:var(--text);font-variant-numeric:tabular-nums}
+.hud-bar{height:2px;margin-top:6px;background:var(--line);border-radius:2px;overflow:hidden}
+.hud-bar i{display:block;height:100%;width:0;background:var(--b);box-shadow:0 0 8px var(--b);transition:width .15s linear}
 .hud-tel b{display:block;color:var(--text);font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums}
 .ladder{position:fixed;right:var(--gut);top:50%;transform:translateY(-50%);z-index:10;list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:14px;
   font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:rgba(141,151,181,.6);text-align:right;pointer-events:none}
@@ -353,6 +358,19 @@ a{color:var(--text)} a:hover,.ra a:hover{color:var(--a)}
 .uplink .on{color:var(--a)}
 .foot{position:relative;z-index:2;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:26px var(--gut) 120px;font-size:12px;color:var(--muted);border-top:1px solid var(--line)}
 .split-line{padding-bottom:.08em;margin-bottom:-.08em}
+
+/* ---------- THE FORGE: states the agent swarm moves the page through ---------- */
+#forge{position:fixed;inset:0;width:100vw;height:100vh;z-index:30;pointer-events:none}
+#forge-bg{position:fixed;inset:0;width:100vw;height:100vh;z-index:1;pointer-events:none}
+.fx .chap:not(.fx-live)>*,.fx .top:not(.fx-live),.fx .hud:not(.fx-live),.fx .ladder:not(.fx-live),.fx .foot:not(.fx-live){opacity:0!important}
+.fx .fx-p{opacity:0!important}
+.fx .fx-w.fx-w{background-color:transparent!important;background-image:none!important;border-color:transparent!important;box-shadow:none!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;outline:1px dashed rgba(91,209,255,.5)!important;outline-offset:-1px}
+.fx img.fx-w,.fx video.fx-w,.fx canvas.fx-w,.fx iframe.fx-w,.fx svg.fx-w{filter:grayscale(1) brightness(.45) contrast(1.3);opacity:.5}
+.fx .fx-s.fx-s{transition:background-color .9s ease,border-color .9s ease,box-shadow .9s ease,outline-color .9s ease,filter .9s ease,opacity .9s ease!important;outline:1px dashed rgba(91,209,255,0)}
+.fw{transition:color .6s ease,-webkit-text-stroke-color .6s ease}
+.fx .fw.fi{color:transparent!important;-webkit-text-fill-color:transparent;-webkit-text-stroke:max(.7px,.014em) #5BD1FF}
+.fx .fw.fo{-webkit-text-stroke:max(.7px,.014em) rgba(91,209,255,0)}
 :focus-visible{outline:2px solid var(--a);outline-offset:3px}
 @media (max-width:979px){.chap{min-height:auto;padding:110px var(--gut) 90px}.hero{min-height:100svh}.layer{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){#descent{transition:none}.caret,.cue i,.status i{animation:none}}
@@ -362,7 +380,9 @@ a{color:var(--text)} a:hover,.ra a:hover{color:var(--a)}
 <body>
 <canvas id="descent" aria-hidden="true"></canvas>
 <div id="zoomflash" aria-hidden="true"></div>
+<canvas id="forge-bg" aria-hidden="true"></canvas>
 <div id="veil" aria-hidden="true"></div>
+<canvas id="forge" aria-hidden="true"></canvas>
 
 <header class="top mono">
   <a href="#top" class="brand">arush<span>/</span>badhe</a>
@@ -380,6 +400,8 @@ a{color:var(--text)} a:hover,.ra a:hover{color:var(--a)}
 <aside class="hud mono" aria-hidden="true">
   <div class="hud-row"><span id="hud-lv">L0 · MODEL</span><b id="hud-sc">1×</b></div>
   <div id="hud-note" class="hud-note">12 layers · 7B params · 1 token at a time</div>
+  <div class="hud-sw"><span>SWARM · <b id="hud-sw">dispatching agents</b></span><span id="hud-bp">0%</span></div>
+  <div class="hud-bar"><i id="hud-bar"></i></div>
   <div class="hud-tel"><span>THROUGHPUT <b id="hud-fl">3.10 TFLOP/s</b></span><span>TOKENS/S <b id="hud-tk">12,400</b></span></div>
 </aside>
 <ol class="ladder mono" aria-hidden="true">
@@ -1206,6 +1228,408 @@ window.TRACKERS = {
 })();
 </script>
 
+<script>
+/* =====================================================================
+   THE FORGE — the agent swarm builds the page.
+   Nothing is shown by itself. When a chapter scrolls in, the swarm:
+     1. lays out a blueprint (column + box guides, dimensions),
+     2. traces every panel, card, button and image as a wireframe,
+     3. writes the text word by word — glyph outlines first, then ink,
+     4. paints each box solid once everything inside it is done.
+   Agents that aren't needed on the page work on the 3D scene behind it:
+   each delivery places pieces of the current level (see FORGE3D).
+   If anything throws, the page reveals itself immediately.
+   ===================================================================== */
+(function () {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var cv = document.getElementById('forge'); if (!cv || !cv.getContext) return;
+  var ctx = cv.getContext('2d');
+  var cvb = document.getElementById('forge-bg'), bctx = cvb && cvb.getContext('2d');   // behind the content
+  var root = document.documentElement;
+  window.FORGE_ON = true; root.classList.add('fx');
+  var F = window.FORGE = { n: 0, task: '', progress: 0 };
+
+  var W = 0, H = 0, DPR = 1, now = performance.now() / 1000, dead = false;
+  var colR = -1;   // right edge of the reading column (wide screens): background agents stay out of it
+  function size() {
+    W = innerWidth; H = innerHeight; DPR = Math.min(devicePixelRatio || 1, 2);
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    if (cvb) { cvb.width = cv.width; cvb.height = cv.height; }
+    var col = document.querySelector('#experience .col');
+    colR = W >= 980 && col ? col.getBoundingClientRect().right + 40 : -1;
+  }
+  size();
+  var NAMES = { top: 'the hero', chrome: 'the interface', experience: 'experience', education: 'education', projects: 'projects', skills: 'skills', blog: 'the logs', hobbies: 'hobbies', contact: 'contact' };
+  var MONO = "10px 'Geist Mono', ui-monospace, Menlo, monospace";
+
+  /* ---------- reading the page ---------- */
+  function alpha(c) {
+    if (!c || c === 'transparent') return 0;
+    var m = c.match(/rgba?\(([^)]*)\)/); if (!m) return 1;
+    var p = m[1].split(/[\s,\/]+/).filter(Boolean);
+    return p.length > 3 ? parseFloat(p[3]) * (p[3].indexOf('%') > 0 ? .01 : 1) : 1;
+  }
+  var LEAF = /^(IMG|VIDEO|CANVAS|IFRAME|INPUT|TEXTAREA|SELECT|svg)$/, SKIP = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION|BR|HR)$/;
+  var SIDES = ['Top', 'Right', 'Bottom', 'Left'];
+  function isBox(el, cs, r) {
+    if (r.width < 14 || r.height < 14) return false;
+    if (/^(IMG|VIDEO|CANVAS|IFRAME|INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return true;
+    if (el.tagName === 'svg') return r.width >= 28 && r.height >= 28;
+    if (alpha(cs.backgroundColor) > .03 || cs.backgroundImage !== 'none') return true;
+    for (var i = 0; i < 4; i++) { var sd = SIDES[i];
+      if (parseFloat(cs['border' + sd + 'Width']) > 0 && cs['border' + sd + 'Style'] !== 'none' && alpha(cs['border' + sd + 'Color']) > .03) return true; }
+    return false;
+  }
+  function rectOf(el, fixed) { var r = el.getBoundingClientRect(); return { x: r.left, y: r.top + (fixed ? 0 : scrollY), w: r.width, h: r.height }; }
+  function sy(y, fixed) { return fixed ? y : y - scrollY; }
+
+  // pass 1 reads (no writes, so one layout); pass 2 writes; pass 3 reads again
+  function scan(el, key, fixed) {
+    var S = { el: el, key: key, fixed: fixed, units: [], total: 0, done: 0, t0: now, complete: false }, seq = [];
+    (function walk(e, box) {
+      if (SKIP.test(e.tagName) || e.id === 'forge') return;
+      var cs = getComputedStyle(e);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return;
+      var r = e.getBoundingClientRect();
+      if (!r.width && !r.height && cs.display !== 'contents') return;
+      var b = box;
+      if (isBox(e, cs, r)) { b = { isB: true, el: e, parent: box, S: S, state: 0, kids: 0, segs: null, R: null }; seq.push(b); }
+      if (LEAF.test(e.tagName)) return;
+      var flex = /flex|grid/.test(cs.display), kids = Array.prototype.slice.call(e.childNodes);
+      for (var i = 0; i < kids.length; i++) {
+        var n = kids[i];
+        if (n.nodeType === 3) { if (/\S/.test(n.nodeValue)) seq.push({ text: n, el: e, flex: flex, box: b }); }
+        else if (n.nodeType === 1) walk(n, b);
+      }
+    })(el, null);
+    var chunk = null;
+    seq.forEach(function (q) {
+      if (q.isB) { q.el.classList.add('fx-p'); if (q.parent) q.parent.kids++; S.units.push(q); chunk = null; return; }
+      var parts = q.text.nodeValue.split(/(\s+)/), frag = document.createDocumentFragment();
+      for (var i = 0; i < parts.length; i++) {
+        var p = parts[i]; if (!p) continue;
+        if (/^\s+$/.test(p)) { frag.appendChild(document.createTextNode(p)); continue; }
+        var w = document.createElement('span'); w.className = 'fw fx-p'; w.textContent = p; frag.appendChild(w);
+        if (!chunk || chunk.box !== q.box || chunk.parent !== q.el || chunk.words.length >= 6) {
+          chunk = { chunk: true, box: q.box, parent: q.el, S: S, words: [], agent: null, done: false, y0: 0 };
+          if (q.box) q.box.kids++; S.units.push(chunk);
+        }
+        chunk.words.push(w);
+      }
+      if (q.flex) { var wr = document.createElement('span'); wr.appendChild(frag); q.text.parentNode.replaceChild(wr, q.text); }
+      else q.text.parentNode.replaceChild(frag, q.text);
+    });
+    S.units.forEach(function (u) {
+      if (u.isB) u.R = rectOf(u.el, fixed);
+      else { var r = u.words[0].getBoundingClientRect(); u.y0 = r.top + (fixed ? 0 : scrollY); }
+    });
+    S.total = S.units.length; if (!S.total) S.complete = true;
+    return S;
+  }
+
+  /* ---------- sections come online as they scroll in ---------- */
+  var sections = [], guides = [];
+  function activate(el, key, fixed) {
+    if (!el || el._fx) return; el._fx = 1;
+    var S = scan(el, key, fixed);
+    el.classList.add('fx-live'); sections.push(S);
+    // blueprint: the column and the first boxes, as guide lines across the viewport
+    var col = el.querySelector('.col') || el, R = rectOf(col, fixed), g = { t0: now, fixed: fixed, xs: [R.x, R.x + R.w], ys: [R.y], label: 'grid · col ' + Math.round(R.w) + 'px', lx: R.x, ly: R.y };
+    S.units.forEach(function (u) { if (u.isB && !u.parent && g.ys.length < 9) g.ys.push(u.R.y, u.R.y + u.R.h); });
+    if (S.total) guides.push(g);
+  }
+  function force(S) {   // safety valve: finish a section instantly
+    S.units.forEach(function (u) {
+      if (u.isB) { u.el.classList.remove('fx-p', 'fx-w'); u.state = 3; }
+      else { u.done = true; u.words.forEach(function (w) { w.className = ''; }); }
+    });
+    S.complete = true; S.done = S.total;
+  }
+
+  /* ---------- jobs ---------- */
+  function perim(R, s) {
+    var w = R.w, h = R.h;
+    if (s < w) return [R.x + s, R.y]; s -= w;
+    if (s < h) return [R.x + w, R.y + s]; s -= h;
+    if (s < w) return [R.x + w - s, R.y + h]; s -= w;
+    return [R.x, R.y + h - Math.min(s, h)];
+  }
+  var live = [], sweeps = [], sparks = [], inks = [];
+  var WQ = [];   // DOM writes are queued and flushed at the end of the frame, so all reads share one style/layout pass
+  function cls(el, add, rem) { WQ.push(el, add, rem); }
+  function startBox(B) {
+    B.state = 1;
+    if (!B.el.isConnected) { wire(B); return; }
+    B.R = rectOf(B.el, B.S.fixed);
+    var L = 2 * (B.R.w + B.R.h), k = Math.max(1, Math.min(4, Math.round(L / 700)));
+    B.L = L; B.segs = []; B.segDone = 0;
+    for (var i = 0; i < k; i++) B.segs.push({ seg: true, B: B, a: i * L / k, len: L / k, p: 0, agent: null, done: false, on: false });
+    live.push(B);
+  }
+  function wire(B) {
+    B.state = 2; B.wiredAt = now;
+    cls(B.el, 'fx-w', 'fx-p');
+    if (!B.kids) B.solidAt = now + .3;
+  }
+  function solid(B) {
+    B.state = 3; B.solidAt = 0;
+    var el = B.el; cls(el, 'fx-s', 'fx-w');
+    setTimeout(function () { el.classList.remove('fx-s'); }, 1000);
+    if (B.R && el.isConnected) sweeps.push({ R: B.R, fixed: B.S.fixed, t0: now });
+    B.S.done++;
+    if (B.parent && !--B.parent.kids && B.parent.state === 2) B.parent.solidAt = now + .15;
+  }
+  function chunkDone(C) {
+    C.done = true; C.agent = null; C.S.done++;
+    if (C.box && !--C.box.kids && C.box.state === 2) C.box.solidAt = now + .2;
+  }
+
+  var onJobs = [], offJobs = [];
+  function collect() {
+    onJobs.length = offJobs.length = 0;
+    for (var s = 0; s < sections.length; s++) {
+      var S = sections[s]; if (S.complete) continue;
+      if (now - S.t0 > 16) { force(S); continue; }
+      for (var i = 0; i < S.units.length; i++) {
+        var u = S.units[i];
+        if (u.isB) {
+          if (u.state === 0 && (!u.parent || u.parent.state >= 2)) startBox(u);
+          if (u.state === 1) {
+            var vis = sy(u.R.y, S.fixed) < H + 60 && sy(u.R.y, S.fixed) + u.R.h > -60;
+            for (var k = 0; k < u.segs.length; k++) { var g = u.segs[k]; if (!g.agent && !g.done) (vis ? onJobs : offJobs).push(g); }
+          } else if (u.state === 2 && u.solidAt && now >= u.solidAt) solid(u);
+        } else if (!u.done && !u.agent && (!u.box || u.box.state >= 2)) {
+          var y = sy(u.y0, S.fixed); ((y > -60 && y < H + 60) ? onJobs : offJobs).push(u);
+        }
+        if (onJobs.length > 120) break;
+      }
+      if (S.done >= S.total) S.complete = true;
+    }
+  }
+  function jobPos(j, out) {
+    if (j.seg) { var p = perim(j.B.R, j.a); out[0] = p[0]; out[1] = sy(p[1], j.B.S.fixed); }
+    else { out[0] = W * .5; out[1] = sy(j.y0, j.S.fixed); var r = j.words[0].getBoundingClientRect(); if (r.width) { out[0] = r.left; out[1] = r.top + r.height / 2; } }
+  }
+  var tmp = [0, 0];
+  function takeDomJob(a) {
+    var list = onJobs.length ? onJobs : offJobs; if (!list.length) return false;
+    var best = -1, bd = 1e12, lim = Math.min(list.length, 10);
+    for (var i = 0; i < lim; i++) {
+      var j = list[i]; if (j.seg) { var p = perim(j.B.R, j.a); tmp[0] = p[0]; tmp[1] = sy(p[1], j.B.S.fixed); } else { tmp[0] = a.x; tmp[1] = sy(j.y0, j.S.fixed); }
+      var d = (tmp[0] - a.x) * (tmp[0] - a.x) + (tmp[1] - a.y) * (tmp[1] - a.y) + i * 4000;
+      if (d < bd) { bd = d; best = i; }
+    }
+    var job = list.splice(best, 1)[0];
+    job.agent = a; a.job = job; a.kind = job.seg ? 1 : 2; a.wi = 0; a.wr = null; a.dw = 0;
+    return true;
+  }
+  var P3 = { x: 0, y: 0 };
+  function take3D(a) {
+    var T = window.FORGE3D; if (!T) return false;
+    var building = T.building();
+    if (!building && a.i % 5 > 1) return false;          // once a level is built, only a few agents keep patrolling it
+    for (var tries = 0; tries < 6; tries++) {
+      var j = T.pick(); if (!j) return false;
+      if (T.screen(j, P3) && P3.x > Math.max(-30, colR) && P3.x < W + 30 && P3.y > -30 && P3.y < H + 30) { a.job = j; a.kind = 3; a.dw = 0; return true; }
+    }
+    return false;
+  }
+
+  /* ---------- agents ---------- */
+  var N = W < 700 ? 70 : 150; F.n = N;
+  var A = [];
+  for (var i = 0; i < N; i++) A.push({ i: i, x: W + 20 + Math.random() * W * .4, y: Math.random() * H, vx: -300 - Math.random() * 500, vy: (Math.random() - .5) * 200, job: null, kind: 0, h: 0, tx: 0, ty: 0, wt: 0, wx: 0, wy: 0 });
+  function steer(a, tx, ty, vmax, gain, dt) {
+    var dx = tx - a.x, dy = ty - a.y, d = Math.hypot(dx, dy) || 1e-3, sp = Math.min(vmax, d * 7) / d, k = 1 - Math.exp(-gain * dt);
+    a.vx += (dx * sp - a.vx) * k; a.vy += (dy * sp - a.vy) * k;
+    a.x += a.vx * dt; a.y += a.vy * dt; a.tx = tx; a.ty = ty;
+    return d;
+  }
+  function spark(x, y, hot) { if (sparks.length < 260) sparks.push({ x: x, y: y, t0: now, hot: hot }); }
+  function free(a) { a.job = null; a.kind = 0; }
+
+  function agentStep(a, dt) {
+    var T = window.FORGE3D;
+    if (!a.job) {
+      // a quarter of the crew stays on the 3D scene while it's under construction
+      var pref3 = a.i % 4 === 0 && T && T.building();
+      if (!(pref3 && take3D(a)) && !takeDomJob(a)) take3D(a);
+    }
+    if (a.kind === 1) {                       // trace a stretch of a box outline
+      var g = a.job, B = g.B, fx = B.S.fixed;
+      if (!g.on) {
+        var p0 = perim(B.R, g.a);
+        if (steer(a, p0[0], sy(p0[1], fx), 1800, 12, dt) < 10) g.on = true;
+      } else {
+        g.p = Math.min(1, g.p + dt / Math.max(.3, Math.min(1, g.len / 850)));
+        var ph = perim(B.R, g.a + g.p * g.len);
+        steer(a, ph[0], sy(ph[1], fx), 3000, 30, dt);
+        if (g.p >= 1) { g.done = true; g.agent = null; spark(a.x, a.y, 0); free(a); if (++B.segDone === B.segs.length) wire(B); }
+      }
+    } else if (a.kind === 2) {                // write a run of words
+      var C = a.job, w = C.words[a.wi];
+      while (w && !w.isConnected) { w = C.words[++a.wi]; }
+      if (!w) { chunkDone(C); free(a); return; }
+      if (!a.wr) { var r = w.getBoundingClientRect(); a.wr = { x0: r.left, x1: r.right, y: r.top + r.height * .55 + (C.S.fixed ? 0 : scrollY), n: w.textContent.length, u: -1 }; }
+      var wy = sy(a.wr.y, C.S.fixed);
+      if (a.wr.u < 0) {                       // fly to the start of the word
+        if (steer(a, a.wr.x0, wy, 1300, 13, dt) < 9) { a.wr.u = 0; WQ.push(w, '=fw fi', null); inks.push([w, now, 0]); }
+      } else {                                // pen down: sweep across it as it's drawn
+        a.wr.u = Math.min(1, a.wr.u + dt / (.05 + a.wr.n * .028));
+        steer(a, a.wr.x0 + (a.wr.x1 - a.wr.x0) * a.wr.u, wy, 4000, 40, dt);
+        if (a.wr.u >= 1) {
+          if (Math.random() < .3) spark(a.x, a.y, 0);
+          a.wi++; a.wr = null;
+          if (a.wi >= C.words.length) { chunkDone(C); free(a); }
+        }
+      }
+    } else if (a.kind === 3) {                // place a piece of the 3D level
+      if (!T || !T.screen(a.job, P3)) { free(a); return; }
+      var bld = T.building();
+      if (steer(a, P3.x, P3.y, bld ? 950 : 220, bld ? 9 : 3, dt) < 7) {
+        a.dw += dt;
+        if (a.dw > (bld ? .07 : .6)) { if (bld) { T.deliver(a.job); a.h = 1; spark(P3.x, P3.y, 1); } free(a); }
+      }
+    } else {                                  // nothing to do: drift over the scene
+      a.wt -= dt;
+      if (a.wt <= 0) { a.wt = 1.5 + Math.random() * 2; var x0 = Math.max(W * .5, colR); a.wx = x0 + Math.random() * (W - x0) * .95; a.wy = H * (.12 + Math.random() * .76); }
+      steer(a, a.wx, a.wy, 120, 1.5, dt);
+    }
+  }
+
+  /* ---------- drawing ---------- */
+  function rr(R, fixed) { return { x: R.x, y: sy(R.y, fixed), w: R.w, h: R.h }; }
+  function pathPerim(R, s0, s1) {
+    var L = 2 * (R.w + R.h), c = [R.w, R.w + R.h, 2 * R.w + R.h, L], p = perim(R, s0);
+    ctx.moveTo(p[0], p[1]);
+    for (var i = 0; i < 4; i++) if (c[i] > s0 && c[i] < s1) { p = perim(R, c[i] % L); ctx.lineTo(p[0], p[1]); }
+    p = perim(R, s1 % L === 0 && s1 > 0 ? L - .001 : s1 % L); ctx.lineTo(p[0], p[1]);
+  }
+  function draw() {
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.font = MONO; ctx.textBaseline = 'bottom';
+
+    // blueprint guides
+    for (var i = guides.length - 1; i >= 0; i--) {
+      var g = guides[i], age = now - g.t0, al = .22 * Math.min(1, age * 4) * (1 - age / 2.6);
+      if (al <= 0) { guides.splice(i, 1); continue; }
+      ctx.strokeStyle = 'rgba(91,209,255,' + al + ')'; ctx.lineWidth = 1; ctx.setLineDash([3, 7]); ctx.beginPath();
+      g.xs.forEach(function (x) { ctx.moveTo(x + .5, 0); ctx.lineTo(x + .5, H); });
+      g.ys.forEach(function (y) { var yy = Math.round(sy(y, g.fixed)) + .5; ctx.moveTo(0, yy); ctx.lineTo(W, yy); });
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(91,209,255,' + al * 3 + ')'; ctx.fillText(g.label, g.lx, sy(g.ly, g.fixed) - 8);
+    }
+    // wireframes being traced, and the flash when one closes
+    for (i = live.length - 1; i >= 0; i--) {
+      var B = live[i], R = rr(B.R, B.S.fixed);
+      if (R.y > H + 40 || R.y + R.h < -40) { if (B.state >= 2 && now - B.wiredAt > .6) live.splice(i, 1); continue; }
+      if (B.state === 1) {
+        ctx.strokeStyle = 'rgba(140,220,255,.95)'; ctx.lineWidth = 1.25; ctx.beginPath();
+        for (var k = 0; k < B.segs.length; k++) { var sg = B.segs[k]; if (sg.p > 0) pathPerim(R, sg.a, sg.a + sg.p * sg.len); }
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(91,209,255,.6)'; ctx.fillText(Math.round(R.w) + ' × ' + Math.round(R.h), R.x, R.y - 4);
+      } else {
+        var f = 1 - (now - B.wiredAt) / .6;
+        if (f <= 0) { live.splice(i, 1); continue; }
+        ctx.strokeStyle = 'rgba(160,230,255,' + f + ')'; ctx.lineWidth = 1 + f; ctx.beginPath(); ctx.rect(R.x + .5, R.y + .5, R.w - 1, R.h - 1); ctx.stroke();
+      }
+    }
+    // paint sweeps
+    for (i = sweeps.length - 1; i >= 0; i--) {
+      var s = sweeps[i], p = (now - s.t0) / .65;
+      if (p >= 1) { sweeps.splice(i, 1); continue; }
+      R = rr(s.R, s.fixed); var e = 1 - Math.pow(1 - p, 3), yy = R.y + R.h * e;
+      ctx.fillStyle = 'rgba(91,209,255,' + (.07 * (1 - p)) + ')'; ctx.fillRect(R.x, R.y, R.w, yy - R.y);
+      ctx.strokeStyle = 'rgba(180,235,255,' + (.8 * (1 - p)) + ')'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(R.x, yy); ctx.lineTo(R.x + R.w, yy); ctx.stroke();
+    }
+    // agents at work on the page draw above it; everyone else draws behind it
+    drawAgents(ctx, true);
+    ctx.globalCompositeOperation = 'source-over';
+    if (bctx) {
+      bctx.setTransform(DPR, 0, 0, DPR, 0, 0); bctx.clearRect(0, 0, W, H);
+      bctx.globalCompositeOperation = 'lighter';
+      drawAgents(bctx, false);
+      bctx.globalCompositeOperation = 'source-over';
+    }
+  }
+  function front(a) { return a.kind === 1 || a.kind === 2 || (!bctx && a.kind === 3); }
+  function dim(a) { return colR > 0 && a.x < colR ? .3 : 1; }   // background agents fade under the reading column
+  function drawAgents(c, top) {
+    var i, a, sp, q;
+    for (i = sparks.length - 1; i >= 0; i--) {
+      sp = sparks[i]; q = (now - sp.t0) / .4;
+      if (q >= 1) { if (top) sparks.splice(i, 1); continue; }
+      if (!!sp.hot === top && bctx) continue;          // hot sparks are 3D deliveries: behind
+      var sa = sp.hot ? (colR > 0 && sp.x < colR ? .3 : 1) : 1;
+      c.strokeStyle = sp.hot ? 'rgba(255,122,69,' + (1 - q) * sa + ')' : 'rgba(160,230,255,' + .8 * (1 - q) + ')';
+      c.lineWidth = 1; c.beginPath(); c.arc(sp.x, sp.y, 2 + q * (sp.hot ? 9 : 6), 0, 6.283); c.stroke();
+    }
+    c.lineWidth = 1;
+    for (i = 0; i < N; i++) {
+      a = A[i]; if (front(a) !== top) continue;
+      var on = (a.kind ? 1 : .4) * (top ? 1 : dim(a));
+      c.strokeStyle = 'rgba(160,225,255,' + .4 * on + ')'; c.beginPath(); c.moveTo(a.x - a.vx * .035, a.y - a.vy * .035); c.lineTo(a.x, a.y); c.stroke();
+      if (a.kind === 3 && Math.abs(a.tx - a.x) + Math.abs(a.ty - a.y) < 140) { c.strokeStyle = 'rgba(255,122,69,' + .28 * on + ')'; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(a.tx, a.ty); c.stroke(); }
+      c.fillStyle = 'rgba(91,209,255,' + .16 * on + ')'; c.beginPath(); c.arc(a.x, a.y, 5, 0, 6.283); c.fill();
+      c.fillStyle = a.h > .05 ? 'rgba(255,' + Math.round(122 + 120 * (1 - a.h)) + ',' + Math.round(69 + 180 * (1 - a.h)) + ',' + on + ')' : 'rgba(225,245,255,' + on + ')';
+      c.beginPath(); c.arc(a.x, a.y, a.kind ? 1.8 : 1.4, 0, 6.283); c.fill();
+    }
+  }
+
+  /* ---------- loop ---------- */
+  var last = performance.now();
+  function step(ts) {
+    var dt = Math.min(.05, Math.max(0, (ts - last) / 1000)); last = ts; now = ts / 1000;
+    collect();
+    for (var i = 0; i < N; i++) { A[i].h = Math.max(0, A[i].h - dt * 2.5); agentStep(A[i], dt); }
+    for (i = inks.length - 1; i >= 0; i--) {   // outline → ink → plain text
+      var k = inks[i], age = now - k[1];
+      if (!k[2] && age > .32) { WQ.push(k[0], '=fw fo', null); k[2] = 1; }
+      else if (k[2] && age > 1) { WQ.push(k[0], '=', null); inks.splice(i, 1); }
+    }
+    // HUD readout: the newest chapter still under construction
+    F.task = ''; F.progress = 0;
+    for (i = sections.length - 1; i >= 0; i--) { var S = sections[i]; if (!S.complete) { F.task = 'building ' + NAMES[S.key]; F.progress = S.done / S.total; break; } }
+    for (i = 0; i < WQ.length; i += 3) {
+      var el = WQ[i], ad = WQ[i + 1], rm = WQ[i + 2];
+      if (ad && ad.charAt(0) === '=') el.className = ad.slice(1);
+      else { if (rm) el.classList.remove(rm); if (ad) el.classList.add(ad); }
+    }
+    WQ.length = 0;
+    draw();
+  }
+  function bail(e) {
+    dead = true; if (e) console.error('forge:', e);
+    root.classList.remove('fx'); cv.style.display = 'none'; if (cvb) cvb.style.display = 'none'; F.task = ''; F.n = 0;
+  }
+  function loop(ts) { if (dead) return; try { step(ts); } catch (e) { bail(e); return; } requestAnimationFrame(loop); }
+
+  function remeasure() { live.forEach(function (B) { if (B.state === 1 && B.el.isConnected) B.R = rectOf(B.el, B.S.fixed); }); }
+  addEventListener('resize', function () { size(); remeasure(); });
+  if (window.ResizeObserver) { var rt; new ResizeObserver(function () { clearTimeout(rt); rt = setTimeout(remeasure, 150); }).observe(document.body); }
+
+  try {
+    activate(document.getElementById('top'), 'top', false);
+    activate(document.querySelector('.top'), 'chrome', true);
+    activate(document.querySelector('.hud'), 'chrome', true);
+    activate(document.querySelector('.ladder'), 'chrome', true);
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        var t = e.target, key = t.id || 'contact';
+        activate(t, key, false);
+        if (t.id === 'contact') activate(document.querySelector('.foot'), 'contact', false);
+      });
+    }, { rootMargin: '0px 0px -18% 0px' });
+    document.querySelectorAll('.chap').forEach(function (c) { io.observe(c); });
+    var ft = document.querySelector('.foot'); if (ft) io.observe(ft);
+    requestAnimationFrame(loop);
+  } catch (e) { bail(e); }
+})();
+</script>
+
 <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/ScrollTrigger.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/SplitText.min.js"></script>
@@ -1231,6 +1655,11 @@ window.TRACKERS = {
 
   var mm = gsap.matchMedia();
   mm.add('(prefers-reduced-motion: no-preference)', function () {
+    if (window.FORGE_ON) {   // the agent swarm builds the page (THE FORGE); keep only the scroll-linked fades
+      gsap.to('#top .col', { yPercent: -10, autoAlpha: 0, ease: 'none', scrollTrigger: { trigger: '#top', start: 'top top', end: 'bottom 20%', scrub: .4 } });
+      gsap.to('#top .cue', { autoAlpha: 0, ease: 'none', scrollTrigger: { trigger: '#top', start: 'top top', end: '25% top', scrub: true } });
+      return;
+    }
     /* hero: name rises, then the prompt types and the model "answers" */
     var tl = gsap.timeline({ defaults: { ease: 'expo.out' }, delay: .2 });
     var h1 = $('#top h1'), ptxt = $('#ptxt'), full = ptxt ? ptxt.textContent : '';
@@ -1310,31 +1739,33 @@ if (renderer) {
     return new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       uniforms: { uTime: U.time, uFade: { value: 1 }, uSize: { value: size }, uPR: { value: 1 }, uColor: { value: color.clone() }, uHot: { value: C_HEAT },
-                  uBlink: { value: opts.blink || 0 }, uTw: { value: opts.twinkle ?? .35 }, uBoost: { value: 0 } },
-      vertexShader: `attribute float aSeed; attribute float aHeat; uniform float uTime, uSize, uPR, uBlink, uTw, uBoost;
-        varying float vB; varying float vH;
+                  uBlink: { value: opts.blink || 0 }, uTw: { value: opts.twinkle ?? .35 }, uBoost: { value: 0 }, uBuild: { value: 1 } },
+      vertexShader: `attribute float aSeed; attribute float aHeat; attribute float aB; uniform float uTime, uSize, uPR, uBlink, uTw, uBoost, uBuild;
+        varying float vB; varying float vH; varying float vR; varying float vF;
         void main(){ vec4 mv = modelViewMatrix * vec4(position,1.); gl_Position = projectionMatrix * mv;
           float tw = 1. - uTw + uTw * sin(uTime * (1.3 + aSeed * 2.) + aSeed * 60.);
           float bl = uBlink > 0. ? step(.55, fract(sin(floor(uTime * uBlink * (.5 + aSeed)) * 91.3 + aSeed * 437.) * 43758.5)) : 1.;
           vB = tw * mix(1., bl, uBlink > 0. ? 1. : 0.) + uBoost * aHeat; vH = aHeat;
-          gl_PointSize = uSize * uPR * (10. / -mv.z) * (1. + aHeat * .6); }`,
-      fragmentShader: `uniform vec3 uColor, uHot; uniform float uFade; varying float vB; varying float vH;
+          float rv = clamp((uBuild - aB) / .05, 0., 1.); vR = rv; vF = rv * (1. - rv) * 4.;
+          gl_PointSize = uSize * uPR * (10. / -mv.z) * (1. + aHeat * .6) * (rv + vF * 1.2); }`,
+      fragmentShader: `uniform vec3 uColor, uHot; uniform float uFade; varying float vB; varying float vH; varying float vR; varying float vF;
         void main(){ float d = length(gl_PointCoord - .5); float a = smoothstep(.5, .0, d); a = a * a * 1.4 + smoothstep(.16,.08,d);
-          a *= vB * uFade; if (a < .01) discard; gl_FragColor = vec4(mix(uColor, uHot, vH), a); }`
+          a *= (vB * vR + vF) * uFade; if (a < .01) discard; gl_FragColor = vec4(mix(mix(uColor, uHot, vH), vec3(1., .78, .6), vF * .8), a); }`
     });
   }
   // lines with pulses travelling along them (attribute aU = position along path, aSeed = phase)
   function flowMat(color, base, speed, opts = {}) {
     return new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { uTime: U.time, uFade: { value: 1 }, uColor: { value: color.clone() }, uBase: { value: base }, uSpeed: { value: speed }, uPulse: { value: opts.pulse ?? 1 }, uLen: { value: opts.len || .08 } },
-      vertexShader: `attribute float aU; attribute float aSeed; varying float vU; varying float vS;
-        void main(){ vU = aU; vS = aSeed; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
-      fragmentShader: `uniform vec3 uColor; uniform float uTime, uFade, uBase, uSpeed, uPulse, uLen; varying float vU; varying float vS;
+      uniforms: { uTime: U.time, uFade: { value: 1 }, uColor: { value: color.clone() }, uBase: { value: base }, uSpeed: { value: speed }, uPulse: { value: opts.pulse ?? 1 }, uLen: { value: opts.len || .08 }, uBuild: { value: 1 } },
+      vertexShader: `attribute float aU; attribute float aSeed; attribute float aB; uniform float uBuild; varying float vU; varying float vS; varying float vR; varying float vF;
+        void main(){ vU = aU; vS = aSeed; float rv = clamp((uBuild - aB) / .05, 0., 1.); vR = rv; vF = rv * (1. - rv) * 4.;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
+      fragmentShader: `uniform vec3 uColor; uniform float uTime, uFade, uBase, uSpeed, uPulse, uLen; varying float vU; varying float vS; varying float vR; varying float vF;
         void main(){ float h = fract(uTime * uSpeed * (.6 + vS * .8) + vS * 7.);
           float d = abs(vU - h); d = min(d, 1. - d);
           float p = smoothstep(uLen, 0., d) * uPulse;
-          gl_FragColor = vec4(uColor * (1. + p * 1.5), (uBase + p) * uFade); }`
+          gl_FragColor = vec4(uColor * (1. + p * 1.5) + vec3(1., .62, .42) * vF, ((uBase + p) * vR + vF * .7) * uFade); }`
     });
   }
   function lineSegs(positions, us, seeds, mat) {
@@ -1516,16 +1947,19 @@ if (renderer) {
     // die surface: glowing compute grid
     const dieMat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { uTime: U.time, uFade: { value: 1 } },
+      uniforms: { uTime: U.time, uFade: { value: 1 }, uBuild: { value: 1 }, uKr: { value: new THREE.Vector2(0, .9) } },
       vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
-      fragmentShader: `uniform float uTime, uFade; varying vec2 vUv;
+      fragmentShader: `uniform float uTime, uFade, uBuild; uniform vec2 uKr; varying vec2 vUv;
         float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
         void main(){ vec2 g = vUv * vec2(12., 11.); vec2 id = floor(g), f = fract(g);
           float cell = step(.08, f.x) * step(.08, f.y) * step(f.x, .92) * step(f.y, .92);
           float act = .25 + .75 * pow(.5 + .5 * sin(uTime * 2. + h(id) * 30. - length(id - 6.) * .8), 3.);
           vec3 col = mix(vec3(.36,.82,1.), vec3(1.,.48,.27), step(.86, h(id + floor(uTime * .7))));
           float band = smoothstep(.02,.0,abs(vUv.y - .5) - .03);
-          gl_FragColor = vec4(col * (cell * act * .55 + band * .5), (cell * act * .7 + band * .4) * uFade); }`
+          vec4 oc = vec4(col * (cell * act * .55 + band * .5), (cell * act * .7 + band * .4) * uFade);
+          float kk = uKr.x + clamp(length(vUv - .5) * 1.414, 0., 1.) * (uKr.y - uKr.x);
+          float rv = clamp((uBuild - kk) / .03, 0., 1.), fr = rv * (1. - rv) * 4.;
+          gl_FragColor = vec4(oc.rgb * rv + vec3(1., .62, .42) * fr * .9, oc.a * rv + fr * .55 * uFade); }`
     });
     const die = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 3.3), dieMat);
     die.rotation.x = -Math.PI / 2; die.position.y = .245; gpu.add(die);
@@ -1544,9 +1978,9 @@ if (renderer) {
   {
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
-      uniforms: { uTime: U.time, uFade: { value: 1 } },
+      uniforms: { uTime: U.time, uFade: { value: 1 }, uBuild: { value: 1 }, uKr: { value: new THREE.Vector2(0, .9) } },
       vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
-      fragmentShader: `uniform float uTime, uFade; varying vec2 vUv;
+      fragmentShader: `uniform float uTime, uFade, uBuild; uniform vec2 uKr; varying vec2 vUv;
         float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
         float box(vec2 f, float m, float aa){ vec2 d = min(f, 1. - f); return smoothstep(m, m + aa, min(d.x, d.y)); }
         void main(){
@@ -1596,7 +2030,10 @@ if (renderer) {
               col += CY * sm * .03; a += sm * .05;
             }
           }
-          gl_FragColor = vec4(col, clamp(a, 0., 1.) * uFade);
+          vec4 oc = vec4(col, clamp(a, 0., 1.) * uFade);
+          float kk = uKr.x + clamp(length(vUv - .5) * 1.414, 0., 1.) * (uKr.y - uKr.x);
+          float rv = clamp((uBuild - kk) / .03, 0., 1.), fr = rv * (1. - rv) * 4.;
+          gl_FragColor = vec4(oc.rgb * rv + vec3(1., .62, .42) * fr * .9, oc.a * rv + fr * .55 * uFade);
         }`
     });
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), mat);
@@ -1664,6 +2101,13 @@ if (renderer) {
           inst.setColorAt(Pr[(i * N + j) * N + k], col.copy(C_WHITE).multiplyScalar((.004 + on * av[i][k] * bv[k][j] * .2) * fade));
         }
       }
+      // swarm build: cubes appear only once the build front has passed them
+      const ks = inst.userData.keys, ca = inst.instanceColor.array, bb = mm.build;
+      if (ks && bb < 1) for (let q = 0; q < COUNT; q++) {
+        const rv = clamp((bb - ks[q]) / .05, 0, 1), fr = rv * (1 - rv) * 4;
+        ca[q * 3] = ca[q * 3] * rv + fr * .5 * fade; ca[q * 3 + 1] = ca[q * 3 + 1] * rv + fr * .3 * fade; ca[q * 3 + 2] = ca[q * 3 + 2] * rv + fr * .2 * fade;
+      }
+      edgeMat.opacity *= sstep(0, .3, bb);
       inst.instanceColor.needsUpdate = true;
       mm.kNow = kNow;
     };
@@ -1708,6 +2152,102 @@ if (renderer) {
     };
   }
 
+  /* =================================================================
+     THE SWARM — the agents build every level.
+     Each level has a build value 0→1, and every point, line, cube and
+     texel gets a build-order key. Shaders only show what the build front
+     has passed. A swarm of agents works that front: each one flies to a
+     piece that's about to appear, places it (orange flash), picks the next.
+     Once a level is assembled they patrol it, passing messages. Scrolling
+     hands the swarm to the next level: agents keep their place on screen
+     and re-target, so the same crew descends with you.
+     ================================================================= */
+  const BUILD_T = 3.4;     // seconds for the swarm to assemble one level
+  const KEYS = {           // build order per level, from normalised position n (0..1) and radius r (0..1)
+    model:   (n, r) => n.y * .86,                         // layer by layer, bottom up
+    cluster: (n, r) => (n.x * .55 + n.z * .45) * .86,     // rack rows across the hall
+    gpu:     (n, r) => n.y * .7 + r * .16,                // substrate, interposer, die, HBM stacks
+    die:     (n, r) => r * .9,                            // from the centre out
+    matmul:  (n, r) => (n.x + (1 - n.y) + n.z) / 3 * .86, // corner to corner
+    latent:  (n, r) => r * .86                            // clusters first, outliers last
+  };
+  const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _t = new THREE.Vector3(), _m = new THREE.Matrix4();
+  function prepBuild(L) {
+    L.build = reduce ? 1 : 0;
+    L.scene.updateMatrixWorld(true);
+    const items = [], box = new THREE.Box3();
+    L.scene.traverse(o => {
+      if (o.isInstancedMesh) {
+        o.userData.keys = new Float32Array(o.count);
+        for (let q = 0; q < o.count; q++) { o.getMatrixAt(q, _m); items.push({ o, l: new THREE.Vector3().setFromMatrixPosition(_m), inst: q }); }
+      } else if (o.isPoints || o.isLineSegments) {
+        const pa = o.geometry.attributes.position; o.userData.aB = new Float32Array(pa.count);
+        for (let i = 0; i < pa.count; i++) items.push({ o, l: new THREE.Vector3().fromBufferAttribute(pa, i), vi: i });
+      } else if (o.isMesh && o.geometry.type === 'PlaneGeometry') {
+        const { width: w, height: h } = o.geometry.parameters;
+        for (let i = 0; i <= 24; i++) for (let j = 0; j <= 24; j++) items.push({ o, l: new THREE.Vector3((i / 24 - .5) * w, (j / 24 - .5) * h, 0), uv: [i / 24, j / 24] });
+      }
+    });
+    items.forEach(it => { it.w = it.l.clone().applyMatrix4(it.o.matrixWorld); box.expandByPoint(it.w); });
+    const size = box.getSize(new THREE.Vector3()).max(new THREE.Vector3(.001, .001, .001)), c = box.getCenter(new THREE.Vector3());
+    const R = Math.max(.5, size.length() / 2), fn = KEYS[L.name] || ((n) => n.y * .86);
+    const keyOf = (w) => { _v.copy(w).sub(box.min).divide(size); return clamp(fn(_v, _w.copy(w).sub(c).length() / R) + rnd() * .06, 0, .92); };
+    const planes = new Map();
+    items.forEach((it, n) => {
+      if (it.inst !== undefined) it.o.userData.keys[it.inst] = it.k = keyOf(it.w);
+      else if (it.uv) {
+        let kr = planes.get(it.o);
+        if (!kr) {
+          const k0 = L.name === 'die' ? 0 : keyOf(_t.setFromMatrixPosition(it.o.matrixWorld));
+          kr = [k0, L.name === 'die' ? .9 : Math.min(.92, k0 + .2)]; planes.set(it.o, kr);
+          if (it.o.material.uniforms && it.o.material.uniforms.uKr) it.o.material.uniforms.uKr.value.set(kr[0], kr[1]);
+        }
+        it.k = kr[0] + clamp(Math.hypot(it.uv[0] - .5, it.uv[1] - .5) * 1.414, 0, 1) * (kr[1] - kr[0]);
+      } else if (it.o.isLineSegments) {
+        if (it.vi % 2 === 0) { const nx = items[n + 1]; it.k = keyOf(_t.copy(it.w).add(nx.w).multiplyScalar(.5)); }
+        else it.k = items[n - 1].k;
+        it.o.userData.aB[it.vi] = it.k;
+      } else { it.k = keyOf(it.w); it.o.userData.aB[it.vi] = it.k; }
+    });
+    L.buildMats = [];
+    L.scene.traverse(o => {
+      const u = o.material && o.material.uniforms;
+      if (u && u.uBuild) { L.buildMats.push(o.material); if (o.userData.aB) o.geometry.setAttribute('aB', new THREE.BufferAttribute(o.userData.aB, 1)); }
+    });
+    const step = Math.max(1, Math.floor(items.length / 1400));
+    L.pool = items.filter((_, n) => n % step === 0).sort((a, b) => a.k - b.k);
+    L.poolK = Float32Array.from(L.pool, it => it.k);
+    L.R = R; L.center = c;
+  }
+  levels.forEach(prepBuild);
+  function setBuild(L) { for (const m of L.buildMats) m.uniforms.uBuild.value = L.build; }
+
+  // the agents themselves live in THE FORGE (screen space); this is their work order for the 3D scene
+  let sOwner = null;
+  const NEED = 650;        // deliveries to assemble one level
+  function lowerBound(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < x) lo = m + 1; else hi = m; } return lo; }
+  function pick(L) {
+    if (L.build < 1) {   // work the build front
+      const lo = lowerBound(L.poolK, L.build - .02), hi = lowerBound(L.poolK, L.build + .09);
+      if (hi > lo) return lo + Math.floor(Math.random() * (hi - lo));
+    }
+    return Math.floor(Math.random() * L.pool.length);   // assembled: patrol
+  }
+  window.FORGE3D = {
+    pick() { const O = sOwner; return O && O.pool && O.pool.length ? { L: O, i: pick(O) } : null; },
+    building() { return !!sOwner && sOwner.build < 1; },
+    screen(j, out) {
+      if (j.L !== sOwner || j.L.fade < .2) return false;
+      const it = j.L.pool[j.i];
+      _t.copy(it.l).applyMatrix4(it.o.matrixWorld).project(j.L.cam);
+      if (_t.z < -1 || _t.z > 1) return false;
+      out.x = (_t.x * .5 + .5) * innerWidth; out.y = (.5 - _t.y * .5) * innerHeight; return true;
+    },
+    deliver(j) { if (j.L === sOwner && j.L.build < 1) j.L.build = Math.min(1, j.L.build + 1 / NEED); }
+  };
+  if (!window.FORGE_ON) document.querySelectorAll('.hud-sw,.hud-bar').forEach(e => e.remove());
+
+
   /* ---------- schedule: which level shows for each scroll position ----------
      p = 0 hero, 1 experience, 2 education, 3 projects, 4 skills, 5 logs, 6 hobbies, 7 uplink
      each window: [level, pFrom, pTo, windowId]; camera e runs 0→1 across the window
@@ -1741,8 +2281,17 @@ if (renderer) {
     }
   }
   let telT = 0;
+  const hudSw = document.getElementById('hud-sw'), hudBp = document.getElementById('hud-bp'), hudBar = document.getElementById('hud-bar');
+  const LVN = { model: 'the model', cluster: 'the cluster', gpu: 'the gpu', die: 'the die', matmul: 'a tensor core', latent: 'latent space' };
   function telemetry(dt, t) {
     telT += dt; if (telT < .12 || !hudFl) return; telT = 0;
+    const FG = window.FORGE;
+    if (hudSw && FG && FG.n) {
+      let label = '', b = 0;
+      if (FG.task) { label = FG.task; b = FG.progress; }
+      else if (sOwner) { b = sOwner.build; label = (b < 1 ? 'building ' : 'patrolling ') + LVN[sOwner.name]; }
+      if (label) { hudSw.textContent = FG.n + ' agents · ' + label; hudBp.textContent = Math.round(b * 100) + '%'; hudBar.style.width = (b * 100).toFixed(1) + '%'; }
+    }
     const lvl = hudIdx < 0 ? 0 : HUD[hudIdx].flops, j = .92 + Math.random() * .16;
     const fl = [3.1, 812, 1979, 1979, 1979, 0.4][lvl] || 3.1;
     hudFl.textContent = (fl * j).toLocaleString(undefined, { maximumFractionDigits: fl < 10 ? 2 : 0 }) + (lvl === 1 ? ' PFLOP/s' : ' TFLOP/s');
@@ -1812,6 +2361,7 @@ if (renderer) {
     renderer.clear();
     let flashAmt = 0;
     const drawn = new Set();
+    let bestF = 0, owner = null;
     for (const [L, a, b, win] of WINDOWS) {
       const fIn = sstep(a - XF, a + XF, pNow), fOut = 1 - sstep(b - XF, b + XF, pNow);
       let f = (a < 0 ? 1 : fIn) * (b > 8 ? 1 : fOut);
@@ -1822,6 +2372,9 @@ if (renderer) {
       if (L === model) model.contact = win === 1 ? sstep(6.6, 7, pNow) : 0;
       if (L === lat) lat.outlier = sstep(5.4, 6, pNow);
       setFade(L, f);
+      if (!reduce && f > .12) L.build = Math.min(1, L.build + dt / (window.FORGE_ON ? 18 : BUILD_T));   // agents do most of it; this is a floor
+      setBuild(L);
+      if (f > bestF) { bestF = f; owner = L; }
       L.update && L.update(dt, t);
       const c = L.camAt(e, t, win);
       L.cam.position.set(...c.pos);
@@ -1830,6 +2383,8 @@ if (renderer) {
       renderer.render(L.scene, L.cam);
       if (f < .98) flashAmt = Math.max(flashAmt, 1 - Math.abs(f - .5) * 2);
     }
+    if (!reduce) levels.forEach(L => { if (!drawn.has(L)) L.build = 0; });   // leave a level and the swarm rebuilds it next time
+    sOwner = owner;
     if (flash) flash.style.opacity = (flashAmt * .55).toFixed(3);
   }
 
