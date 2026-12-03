@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const html = readFileSync(fileURLToPath(new URL("./index.html", import.meta.url)), "utf8");
 const m = html.match(/\/\/ <logic>([\s\S]*?)\/\/ <\/logic>/);
 assert.ok(m, "page has a // <logic> block");
-const { nextView, BACKOFF } = new Function(`${m[1]}; return { nextView, BACKOFF };`)();
+const { nextView, BACKOFF, validVisitor, checkRequestReply, shouldRestart } = new Function(`${m[1]}; return { nextView, BACKOFF, validVisitor, checkRequestReply, shouldRestart };`)();
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -60,4 +60,46 @@ test("backoff doubles from 4 s to a 30 s cap", () => {
   assert.equal(BACKOFF.next(16000), 30000);
   assert.equal(BACKOFF.next(30000), 30000);
   assert.equal(BACKOFF.first, 4000);
+});
+
+const V = "0123456789abcdef0123456789abcdef";
+test("I1: first idle reply for a stored visitor restarts the request", () => {
+  assert.equal(shouldRestart(true, true, "idle"), true);
+});
+test("I1: a later idle is not a restart (stays unavailable)", () => {
+  assert.equal(shouldRestart(false, true, "idle"), false);
+  assert.equal(nextView({ status: "idle", own: true }, NOW, false, req(MIN)), "unavailable");
+});
+test("I1: first reply that is not idle, or no stored visitor, does not restart", () => {
+  assert.equal(shouldRestart(true, true, "requested"), false);
+  assert.equal(shouldRestart(true, true, "live"), false);
+  assert.equal(shouldRestart(true, false, "idle"), false);
+});
+test("I2: 429 body and malformed replies are rejected", () => {
+  assert.throws(() => checkRequestReply({ error: "too many requests" }));
+  assert.throws(() => checkRequestReply({ status: "requested" }));
+  assert.throws(() => checkRequestReply({ status: "requested", visitor: "undefined" }));
+  assert.throws(() => checkRequestReply({ status: "live", visitor: V.toUpperCase() }));
+  assert.throws(() => checkRequestReply(null));
+});
+test("I2: valid replies pass, busy needs no visitor", () => {
+  assert.equal(checkRequestReply({ status: "requested", visitor: V }).visitor, V);
+  assert.equal(checkRequestReply({ status: "live", visitor: V, url: "https://x/" }).status, "live");
+  assert.equal(checkRequestReply({ status: "busy" }).status, "busy");
+});
+test("I2: stored visitor validation", () => {
+  assert.equal(validVisitor(V), true);
+  assert.equal(validVisitor("undefined"), false);
+  assert.equal(validVisitor(""), false);
+  assert.equal(validVisitor(null), false);
+  assert.equal(validVisitor(V + "0"), false);
+});
+test("R-P3-18: bad live url stays in the error view", () => {
+  assert.equal(nextView({ status: "live", badUrl: true }, NOW, false, req(MIN)), "error");
+  assert.equal(nextView({ status: "live", badUrl: true }, NOW, true, req(MIN)), "error");
+});
+test("R-P3-18: a live status that is not ours never redirects", () => {
+  assert.equal(nextView({ status: "live", own: false }, NOW, false, req(MIN)), "busy");
+  assert.equal(nextView({ status: "idle", own: false }, NOW, false, req(MIN)), "busy");
+  assert.equal(nextView({ status: "live", own: true }, NOW, false, req(MIN)), "redirect");
 });

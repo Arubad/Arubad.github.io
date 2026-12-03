@@ -63,6 +63,7 @@ input[type=email]{min-height:48px;border-radius:999px;border:1px solid var(--lin
   </section>
   <section class="view" id="v-busy" data-view="busy" hidden>
     <p>A demo is in progress, try again in a bit</p>
+    <button class="btn btn-ghost" type="button" id="again">Try again</button>
     <div class="leadslot" data-lead></div>
   </section>
   <section class="view" id="v-error" data-view="error" hidden>
@@ -89,13 +90,24 @@ input[type=email]{min-height:48px;border-radius:999px;border:1px solid var(--lin
 </main>
 <script>
 // <logic>
-// Pure view decision. st = {status, error?, signinDeadline?}; times are epoch ms.
-// status: requested | busy | live | idle (from the Worker); error: the last network call failed.
+// Pure view decision. st = {status, error?, badUrl?, own?, signinDeadline?}; times are epoch ms.
+// status: requested | busy | live | idle (from the Worker); error: the last network call failed;
+// badUrl: the live url was not https; own: false when the Worker said busy (the reply is not about our request).
 var TEN_MIN = 10 * 60 * 1000;
+var VISITOR_RE = /^[0-9a-f]{32}$/;
+function validVisitor(v) { return typeof v === "string" && VISITOR_RE.test(v); }
+// A /request reply is usable only with a string status and, unless busy, a well-formed visitor (a 429 body has neither).
+function checkRequestReply(r) {
+  if (!r || typeof r.status !== "string" || (r.status !== "busy" && !validVisitor(r.visitor))) throw new Error("bad request reply");
+  return r;
+}
+// Reload kills the request (pagehide sends page_closed), so the first reply after load being idle for a stored visitor means: request again.
+function shouldRestart(firstReply, hadStoredVisitor, status) { return firstReply === true && hadStoredVisitor === true && status === "idle"; }
 function nextView(st, nowMs, videoPlaying, requestedAtMs) {
-  if (st && st.error) return "error";
+  if (st && (st.error || st.badUrl)) return "error";
   var s = st && st.status;
   if (s === "busy") return "busy";
+  if (st && st.own === false) return s === "idle" || s === "live" ? "busy" : "waiting"; // not our request: never redirect or give up for it
   if (s === "idle") return "unavailable"; // our own request was abandoned, expired or cleared
   if (s === "live") {
     var d = st.signinDeadline ? Date.parse(st.signinDeadline) : NaN;
@@ -120,7 +132,10 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
   // visitor id: sessionStorage, memory fallback when storage is blocked
   var memVisitor = null;
   function getVisitor() {
-    try { return sessionStorage.getItem("rt_visitor") || memVisitor; } catch (e) { return memVisitor; }
+    var v;
+    try { v = sessionStorage.getItem("rt_visitor") || memVisitor; } catch (e) { v = memVisitor; }
+    if (v && !validVisitor(v)) { v = null; memVisitor = null; try { sessionStorage.removeItem("rt_visitor"); } catch (e) {} }
+    return v;
   }
   function setVisitor(v) {
     memVisitor = v;
@@ -132,7 +147,11 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
   }
 
   var visitor = getVisitor();
-  var own = !!visitor;          // false when the Worker said busy (that id isn't ours)
+  var hadStored = !!visitor;
+  var firstReply = true;
+  var own = !!visitor;          // false when we have no request of our own (busy, or none made yet)
+  var busyKnown = false;        // the Worker said busy; poll /status without a visitor, wait for "Try again"
+  var badUrl = false;
   var last = null;              // last status reply
   var netError = false;
   var requestedAt;              // epoch ms, derived from elapsedS
@@ -173,7 +192,7 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
     announce.textContent = copy[view] || "";
   }
   function render() {
-    var st = last ? { status: last.status, signinDeadline: last.signinDeadline, error: netError } : { error: netError };
+    var st = last ? { status: last.status, signinDeadline: last.signinDeadline, error: netError, badUrl: badUrl, own: own } : { error: netError, badUrl: badUrl };
     var view = nextView(st, Date.now(), videoPlaying, requestedAt);
     if (view === "redirect") return go(last.url);
     show(view);
@@ -185,7 +204,7 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
   }
   function go(url) {
     if (redirected) return;
-    if (typeof url !== "string" || url.indexOf("https://") !== 0) { netError = true; show("error"); return; }
+    if (typeof url !== "string" || url.indexOf("https://") !== 0) { badUrl = true; render(); return; }
     redirected = true;
     show("redirect");
     clearTimeout(pollTimer);
@@ -213,38 +232,43 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
   function apply(r) {
     netError = false; delay = BACKOFF.first;
     last = r;
+    if (r.status !== "live") badUrl = false;
     if (typeof r.elapsedS === "number") requestedAt = Date.now() - r.elapsedS * 1000;
     else if (requestedAt === undefined && r.status === "requested") requestedAt = Date.now();
-    if (r.status === "busy") { own = false; clearVisitor(); }
   }
+  function failure() { if (netError) delay = BACKOFF.next(delay); netError = true; }
   function requestDemo() {
-    return post("/request", {}).then(function (r) {
-      if (r.status === "busy") { own = false; } else { visitor = r.visitor; own = true; setVisitor(visitor); }
+    return post("/request", {}).then(checkRequestReply).then(function (r) {
+      if (r.status === "busy") { own = false; busyKnown = true; visitor = null; clearVisitor(); }
+      else { visitor = r.visitor; own = true; busyKnown = false; setVisitor(visitor); }
       apply(r);
     });
   }
   function poll() {
     if (redirected) return;
     var p;
-    if (own && visitor) p = api("/status?visitor=" + encodeURIComponent(visitor)).then(apply);
-    else p = api("/status").then(function (r) {
-      // not our request: if the other demo is gone, ask for our own
-      if (r.status === "idle") return requestDemo();
+    if (own && visitor) p = api("/status?visitor=" + encodeURIComponent(visitor)).then(function (r) {
+      var restart = shouldRestart(firstReply, hadStored, r.status);
+      firstReply = false;
+      if (restart) { clearVisitor(); visitor = null; own = false; return requestDemo(); }
       apply(r);
     });
-    p.catch(function () { netError = true; delay = BACKOFF.next(delay); }).then(function () {
+    else if (busyKnown) p = api("/status").then(apply); // not ours: only the "Try again" button requests
+    else p = requestDemo();
+    p.catch(failure).then(function () {
       render();
       if (!redirected) pollTimer = setTimeout(poll, netError ? delay : BACKOFF.first);
     });
   }
   function start() {
+    show("waiting");
     if (!WORKER_URL) { netError = true; render(); return; } // no network calls without a Worker
-    var first = visitor ? Promise.resolve() : requestDemo();
-    first.catch(function () { netError = true; }).then(function () {
-      render();
-      pollTimer = setTimeout(poll, netError ? delay : BACKOFF.first);
-    });
+    poll(); // a stored visitor is polled at once; otherwise this makes the first /request
   }
+  $("again").addEventListener("click", function () {
+    clearTimeout(pollTimer);
+    requestDemo().catch(failure).then(function () { render(); if (!redirected) pollTimer = setTimeout(poll, netError ? delay : BACKOFF.first); });
+  });
   tickTimer = setInterval(function () { if (!redirected) render(); }, 1000);
 
   // ---------- banner ----------
