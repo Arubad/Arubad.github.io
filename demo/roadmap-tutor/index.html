@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Roadmap Tutor · live demo</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;600;800&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+:root{--bg:#05070D;--panel:#0B1020;--line:rgba(234,240,255,.10);--text:#EAF0FF;--muted:#8D97B5;--a:#5BD1FF;--b:#FF7A45;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:'Geist',ui-sans-serif,system-ui,sans-serif;min-height:100vh;line-height:1.5}
+a{color:var(--text)}a:hover{color:var(--a)}
+.mono{font-family:'Geist Mono',ui-monospace,Menlo,monospace}
+main{max-width:640px;margin:0 auto;padding:32px clamp(20px,5vw,40px) 64px}
+.back{font-size:14px;color:var(--muted);text-decoration:none}
+.eyebrow{margin:32px 0 0;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+h1{font-family:'Unbounded',sans-serif;font-weight:600;font-size:clamp(26px,6vw,40px);line-height:1.1;letter-spacing:-.02em;margin:12px 0 28px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:24px;min-height:200px;display:flex;flex-direction:column;gap:16px;align-items:flex-start}
+.panel p{margin:0}
+.view[hidden]{display:none}
+.view{display:flex;flex-direction:column;gap:16px;align-items:flex-start;width:100%}
+.timer{font-size:28px;color:var(--a);min-width:6ch}
+.countdown{color:var(--muted);font-size:14px}
+.btn{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border-radius:999px;text-decoration:none;font:inherit;font-size:15px;font-weight:600;cursor:pointer;border:0;transition:transform .25s ease,border-color .25s ease}
+.btn-solid{background:var(--a);color:#05070D}
+.btn-solid:hover{color:#05070D;transform:translateY(-2px)}
+.btn-ghost{background:transparent;border:1px solid var(--line);color:var(--text);font-weight:500}
+.btn-ghost:hover{border-color:var(--a);color:var(--text)}
+.btn:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--a);outline-offset:3px}
+form{display:flex;flex-direction:column;gap:10px;width:100%;max-width:420px}
+label{font-size:14px;color:var(--muted)}
+input[type=email]{min-height:48px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--text);padding:0 18px;font:inherit;font-size:16px}
+.video{margin-top:20px;width:100%;min-height:48px}
+.video .frame{position:relative;aspect-ratio:16/9;width:100%;border-radius:12px;overflow:hidden;background:#000}
+.video .frame iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.note{margin:28px 0 0;font-size:13px;color:var(--muted)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.formmsg{font-size:14px;color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="../../">&larr; arubad.github.io</a>
+<p class="mono eyebrow">Live demo on request</p>
+<h1>Roadmap Tutor</h1>
+<div class="sr" id="live" aria-live="polite" role="status"></div>
+<div class="panel" id="panel">
+  <section class="view" id="v-waiting" data-view="waiting" hidden>
+    <p>Trying to contact the owner to set up the demo tunnel…</p>
+    <span class="mono timer" id="elapsed" aria-hidden="true">0:00</span>
+  </section>
+  <section class="view" id="v-banner" data-view="banner" hidden>
+    <p>The live demo is ready</p>
+    <button class="btn btn-solid" type="button" id="open">Open the live demo</button>
+    <span class="mono countdown" id="countdown"></span>
+  </section>
+  <section class="view" id="v-unavailable" data-view="unavailable" hidden>
+    <p>The owner couldn't be reached right now and will contact you soon</p>
+    <div class="leadslot" data-lead></div>
+  </section>
+  <section class="view" id="v-busy" data-view="busy" hidden>
+    <p>A demo is in progress, try again in a bit</p>
+    <div class="leadslot" data-lead></div>
+  </section>
+  <section class="view" id="v-error" data-view="error" hidden>
+    <p>The demo service can't be reached right now. Retrying…</p>
+    <p>You can read about the project in the <a id="readme" href="#">README</a>.</p>
+  </section>
+  <section class="view" id="v-redirect" data-view="redirect" hidden>
+    <p>The live demo is ready</p>
+    <p class="mono countdown">Opening…</p>
+  </section>
+</div>
+<template id="lead-tpl">
+  <form novalidate>
+    <label for="lead-email">Your email, so the owner can reach you</label>
+    <input id="lead-email" type="email" name="email" autocomplete="email" required>
+    <button class="btn btn-solid" type="submit">Send</button>
+    <span class="formmsg" role="status"></span>
+  </form>
+</template>
+<div class="video" id="video">
+  <button class="btn btn-ghost" type="button" id="watch">Watch the pre-recorded project instead</button>
+</div>
+<p class="note">The owner is notified of your request and of what you do on this page (for example, that you watched the video).</p>
+</main>
+<script>
+// <logic>
+// Pure view decision. st = {status, error?, signinDeadline?}; times are epoch ms.
+// status: requested | busy | live | idle (from the Worker); error: the last network call failed.
+var TEN_MIN = 10 * 60 * 1000;
+function nextView(st, nowMs, videoPlaying, requestedAtMs) {
+  if (st && st.error) return "error";
+  var s = st && st.status;
+  if (s === "busy") return "busy";
+  if (s === "idle") return "unavailable"; // our own request was abandoned, expired or cleared
+  if (s === "live") {
+    var d = st.signinDeadline ? Date.parse(st.signinDeadline) : NaN;
+    if (!isNaN(d) && nowMs >= d) return "unavailable";
+    return videoPlaying ? "banner" : "redirect";
+  }
+  if (requestedAtMs !== undefined && nowMs - requestedAtMs >= TEN_MIN) return "unavailable";
+  return "waiting";
+}
+var BACKOFF = { first: 4000, max: 30000, next: function (ms) { return Math.min(ms * 2, BACKOFF.max); } };
+// </logic>
+
+var WORKER_URL = "";
+var VIDEO_ID = "";
+var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
+
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var announce = $("live");
+  $("readme").href = README_URL;
+
+  // visitor id: sessionStorage, memory fallback when storage is blocked
+  var memVisitor = null;
+  function getVisitor() {
+    try { return sessionStorage.getItem("rt_visitor") || memVisitor; } catch (e) { return memVisitor; }
+  }
+  function setVisitor(v) {
+    memVisitor = v;
+    try { sessionStorage.setItem("rt_visitor", v); } catch (e) {}
+  }
+  function clearVisitor() {
+    memVisitor = null;
+    try { sessionStorage.removeItem("rt_visitor"); } catch (e) {}
+  }
+
+  var visitor = getVisitor();
+  var own = !!visitor;          // false when the Worker said busy (that id isn't ours)
+  var last = null;              // last status reply
+  var netError = false;
+  var requestedAt;              // epoch ms, derived from elapsedS
+  var videoPlaying = false;
+  var current = "";
+  var delay = BACKOFF.first;
+  var pollTimer = null, tickTimer = null;
+  var redirected = false;
+
+  function api(path, opts) {
+    return fetch(WORKER_URL + path, opts).then(function (r) {
+      if (!r.ok && r.status !== 429) throw new Error("http " + r.status);
+      return r.json();
+    });
+  }
+  function post(path, body) {
+    return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  }
+  function event(type) {
+    if (!WORKER_URL || !visitor || !own) return;
+    post("/event", { visitor: visitor, type: type }).catch(function () {});
+  }
+
+  // ---------- rendering ----------
+  function fmt(s) { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+  var copy = {
+    waiting: "Trying to contact the owner to set up the demo tunnel…",
+    banner: "The live demo is ready",
+    unavailable: "The owner couldn't be reached right now and will contact you soon",
+    busy: "A demo is in progress, try again in a bit",
+    error: "The demo service can't be reached right now. Retrying…",
+    redirect: "The live demo is ready"
+  };
+  function show(view) {
+    if (view === current) return;
+    current = view;
+    document.querySelectorAll(".view").forEach(function (el) { el.hidden = el.getAttribute("data-view") !== view; });
+    announce.textContent = copy[view] || "";
+  }
+  function render() {
+    var st = last ? { status: last.status, signinDeadline: last.signinDeadline, error: netError } : { error: netError };
+    var view = nextView(st, Date.now(), videoPlaying, requestedAt);
+    if (view === "redirect") return go(last.url);
+    show(view);
+    if (view === "waiting" && requestedAt !== undefined) $("elapsed").textContent = fmt((Date.now() - requestedAt) / 1000);
+    if (view === "banner") {
+      var left = (Date.parse(last.signinDeadline) - Date.now()) / 1000;
+      $("countdown").textContent = isNaN(left) ? "" : "Open within " + fmt(left);
+    }
+  }
+  function go(url) {
+    if (redirected) return;
+    if (typeof url !== "string" || url.indexOf("https://") !== 0) { netError = true; show("error"); return; }
+    redirected = true;
+    show("redirect");
+    clearTimeout(pollTimer);
+    location.replace(url);
+  }
+
+  // ---------- lead form (unavailable + busy) ----------
+  document.querySelectorAll("[data-lead]").forEach(function (slot, i) {
+    var f = $("lead-tpl").content.firstElementChild.cloneNode(true);
+    var input = f.querySelector("input"), lab = f.querySelector("label"), msg = f.querySelector(".formmsg");
+    input.id = "lead-email-" + i; lab.htmlFor = input.id;
+    f.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (!input.value || !input.checkValidity()) { msg.textContent = "Please enter a valid email."; return; }
+      msg.textContent = "Sending…";
+      post("/lead", { email: input.value }).then(function (r) {
+        msg.textContent = r && r.ok ? "Thanks, the owner will be in touch." : "That didn't go through, please try again later.";
+        if (r && r.ok) { input.value = ""; }
+      }).catch(function () { msg.textContent = "That didn't go through, please try again later."; });
+    });
+    slot.appendChild(f);
+  });
+
+  // ---------- status handling ----------
+  function apply(r) {
+    netError = false; delay = BACKOFF.first;
+    last = r;
+    if (typeof r.elapsedS === "number") requestedAt = Date.now() - r.elapsedS * 1000;
+    else if (requestedAt === undefined && r.status === "requested") requestedAt = Date.now();
+    if (r.status === "busy") { own = false; clearVisitor(); }
+  }
+  function requestDemo() {
+    return post("/request", {}).then(function (r) {
+      if (r.status === "busy") { own = false; } else { visitor = r.visitor; own = true; setVisitor(visitor); }
+      apply(r);
+    });
+  }
+  function poll() {
+    if (redirected) return;
+    var p;
+    if (own && visitor) p = api("/status?visitor=" + encodeURIComponent(visitor)).then(apply);
+    else p = api("/status").then(function (r) {
+      // not our request: if the other demo is gone, ask for our own
+      if (r.status === "idle") return requestDemo();
+      apply(r);
+    });
+    p.catch(function () { netError = true; delay = BACKOFF.next(delay); }).then(function () {
+      render();
+      if (!redirected) pollTimer = setTimeout(poll, netError ? delay : BACKOFF.first);
+    });
+  }
+  function start() {
+    if (!WORKER_URL) { netError = true; render(); return; } // no network calls without a Worker
+    var first = visitor ? Promise.resolve() : requestDemo();
+    first.catch(function () { netError = true; }).then(function () {
+      render();
+      pollTimer = setTimeout(poll, netError ? delay : BACKOFF.first);
+    });
+  }
+  tickTimer = setInterval(function () { if (!redirected) render(); }, 1000);
+
+  // ---------- banner ----------
+  $("open").addEventListener("click", function () {
+    event("banner_clicked");
+    go(last && last.url);
+  });
+
+  // ---------- video (YouTube IFrame API, only after the click) ----------
+  $("watch").addEventListener("click", function () {
+    var box = $("video");
+    if (!VIDEO_ID) {
+      box.innerHTML = "";
+      var p = document.createElement("p");
+      p.textContent = "Walkthrough video coming soon. In the meantime, read the ";
+      var a = document.createElement("a"); a.href = README_URL; a.textContent = "README"; p.appendChild(a); p.appendChild(document.createTextNode("."));
+      box.appendChild(p);
+      announce.textContent = "Walkthrough video coming soon";
+      return;
+    }
+    box.innerHTML = '<div class="frame"><div id="yt"></div></div>';
+    var started = false;
+    window.onYouTubeIframeAPIReady = function () {
+      new YT.Player("yt", {
+        videoId: VIDEO_ID, host: "https://www.youtube-nocookie.com",
+        playerVars: { rel: 0, playsinline: 1 },
+        events: { onStateChange: function (e) {
+          var S = YT.PlayerState;
+          if (e.data === S.PLAYING) { videoPlaying = true; if (!started) { started = true; event("video_started"); } }
+          else if (e.data === S.PAUSED) videoPlaying = false;
+          else if (e.data === S.ENDED) { videoPlaying = false; event("video_finished"); }
+          render();
+        } }
+      });
+    };
+    var s = document.createElement("script");
+    s.src = "https://www.youtube.com/iframe_api";
+    document.head.appendChild(s);
+  });
+
+  // ---------- leaving ----------
+  addEventListener("pagehide", function () {
+    if (redirected || !WORKER_URL || !visitor || !own) return;
+    try { navigator.sendBeacon(WORKER_URL + "/event", JSON.stringify({ visitor: visitor, type: "page_closed" })); } catch (e) {}
+  });
+
+  start();
+})();
+</script>
+</body>
+</html>
