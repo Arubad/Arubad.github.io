@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const html = readFileSync(fileURLToPath(new URL("./index.html", import.meta.url)), "utf8");
 const m = html.match(/\/\/ <logic>([\s\S]*?)\/\/ <\/logic>/);
 assert.ok(m, "page has a // <logic> block");
-const { nextView, BACKOFF, validVisitor, checkRequestReply, shouldRestart } = new Function(`${m[1]}; return { nextView, BACKOFF, validVisitor, checkRequestReply, shouldRestart };`)();
+const { nextView, BACKOFF, validVisitor, checkRequestReply, shouldRestart, makeGate, busyClearsVisitor } = new Function(`${m[1]}; return { nextView, BACKOFF, validVisitor, checkRequestReply, shouldRestart, makeGate, busyClearsVisitor };`)();
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -102,4 +102,18 @@ test("R-P3-18: a live status that is not ours never redirects", () => {
   assert.equal(nextView({ status: "live", own: false }, NOW, false, req(MIN)), "busy");
   assert.equal(nextView({ status: "idle", own: false }, NOW, false, req(MIN)), "busy");
   assert.equal(nextView({ status: "live", own: true }, NOW, false, req(MIN)), "redirect");
+});
+
+test("round 2: gate allows one operation at a time", () => {
+  const g = makeGate();
+  assert.equal(g.enter(), true);
+  assert.equal(g.enter(), false);
+  assert.equal(g.busy(), true);
+  g.leave();
+  assert.equal(g.enter(), true);
+});
+test("round 2: busy reply never clears an id from a successful request", () => {
+  assert.equal(busyClearsVisitor(V), false);
+  assert.equal(busyClearsVisitor(null), true);
+  assert.equal(busyClearsVisitor("undefined"), true);
 });

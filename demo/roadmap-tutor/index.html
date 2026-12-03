@@ -103,6 +103,10 @@ function checkRequestReply(r) {
 }
 // Reload kills the request (pagehide sends page_closed), so the first reply after load being idle for a stored visitor means: request again.
 function shouldRestart(firstReply, hadStoredVisitor, status) { return firstReply === true && hadStoredVisitor === true && status === "idle"; }
+// One network operation (/request or /status) at a time: enter() fails while one is in flight.
+function makeGate() { var busy = false; return { enter: function () { if (busy) return false; busy = true; return true; }, leave: function () { busy = false; }, busy: function () { return busy; } }; }
+// A busy reply to a request must not wipe an id that a successful request already stored.
+function busyClearsVisitor(currentVisitor) { return !validVisitor(currentVisitor); }
 function nextView(st, nowMs, videoPlaying, requestedAtMs) {
   if (st && (st.error || st.badUrl)) return "error";
   var s = st && st.status;
@@ -239,13 +243,21 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
   function failure() { if (netError) delay = BACKOFF.next(delay); netError = true; }
   function requestDemo() {
     return post("/request", {}).then(checkRequestReply).then(function (r) {
-      if (r.status === "busy") { own = false; busyKnown = true; visitor = null; clearVisitor(); }
+      if (r.status === "busy") {
+        if (busyClearsVisitor(visitor)) { own = false; busyKnown = true; visitor = null; clearVisitor(); }
+        else return; // we already hold a successful request; the busy reply is stale
+      }
       else { visitor = r.visitor; own = true; busyKnown = false; setVisitor(visitor); }
       apply(r);
     });
   }
+  var gate = makeGate();
+  function schedule() {
+    clearTimeout(pollTimer); // exactly one pending poll at any time
+    if (!redirected) pollTimer = setTimeout(poll, netError ? delay : BACKOFF.first);
+  }
   function poll() {
-    if (redirected) return;
+    if (redirected || !gate.enter()) return;
     var p;
     if (own && visitor) p = api("/status?visitor=" + encodeURIComponent(visitor)).then(function (r) {
       var restart = shouldRestart(firstReply, hadStored, r.status);
@@ -256,8 +268,9 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
     else if (busyKnown) p = api("/status").then(apply); // not ours: only the "Try again" button requests
     else p = requestDemo();
     p.catch(failure).then(function () {
+      gate.leave();
       render();
-      if (!redirected) pollTimer = setTimeout(poll, netError ? delay : BACKOFF.first);
+      schedule();
     });
   }
   function start() {
@@ -266,8 +279,16 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
     poll(); // a stored visitor is polled at once; otherwise this makes the first /request
   }
   $("again").addEventListener("click", function () {
+    var btn = $("again");
+    if (redirected || !gate.enter()) return; // ignored while a /request or /status is in flight
     clearTimeout(pollTimer);
-    requestDemo().catch(failure).then(function () { render(); if (!redirected) pollTimer = setTimeout(poll, netError ? delay : BACKOFF.first); });
+    btn.disabled = true;
+    requestDemo().catch(failure).then(function () {
+      gate.leave();
+      btn.disabled = false;
+      render();
+      schedule();
+    });
   });
   tickTimer = setInterval(function () { if (!redirected) render(); }, 1000);
 
