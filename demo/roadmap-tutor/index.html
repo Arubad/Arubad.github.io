@@ -20,7 +20,7 @@ main{max-width:640px;margin:0 auto;padding:32px clamp(20px,5vw,40px) 64px}
 h1{font-family:'Unbounded',sans-serif;font-weight:600;font-size:clamp(26px,6vw,40px);line-height:1.1;letter-spacing:-.02em;margin:12px 0 28px}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:24px;min-height:200px;display:flex;flex-direction:column;gap:16px;align-items:flex-start}
 .panel p{margin:0}
-.view[hidden]{display:none}
+.view[hidden],.btn[hidden]{display:none}
 .view{display:flex;flex-direction:column;gap:16px;align-items:flex-start;width:100%}
 .timer{font-size:28px;color:var(--a);min-width:6ch}
 .countdown{color:var(--muted);font-size:14px}
@@ -60,20 +60,32 @@ input[type=email]{min-height:48px;border-radius:999px;border:1px solid var(--lin
   <section class="view" id="v-unavailable" data-view="unavailable" hidden>
     <p>The owner couldn't be reached right now and will contact you soon</p>
     <div class="leadslot" data-lead></div>
+    <p>You can read about the project in the <a data-readme href="#" target="_blank" rel="noopener">README</a>.</p>
   </section>
   <section class="view" id="v-busy" data-view="busy" hidden>
     <p>A demo is in progress, try again in a bit</p>
-    <button class="btn btn-ghost" type="button" id="again">Try again</button>
+    <button class="btn btn-ghost" type="button" data-again>Try again</button>
     <div class="leadslot" data-lead></div>
+    <p>You can read about the project in the <a data-readme href="#" target="_blank" rel="noopener">README</a>.</p>
+  </section>
+  <section class="view" id="v-free" data-view="free" hidden>
+    <p>The demo is free now</p>
+    <button class="btn btn-solid" type="button" data-again>Try again</button>
+    <p>You can read about the project in the <a data-readme href="#" target="_blank" rel="noopener">README</a>.</p>
+  </section>
+  <section class="view" id="v-ended" data-view="ended" hidden>
+    <p>This demo has ended. Thanks for trying it!</p>
+    <p>You can read about the project in the <a data-readme href="#" target="_blank" rel="noopener">README</a>.</p>
   </section>
   <section class="view" id="v-error" data-view="error" hidden>
     <p>The demo service can't be reached right now. Retrying…</p>
-    <p>You can read about the project in the <a id="readme" href="#">README</a>.</p>
+    <p>You can read about the project in the <a data-readme href="#" target="_blank" rel="noopener">README</a>.</p>
   </section>
   <section class="view" id="v-redirect" data-view="redirect" hidden>
     <p>The live demo is ready</p>
     <p class="mono countdown">Opening…</p>
   </section>
+  <button class="btn btn-ghost" type="button" id="check" hidden>Check again</button>
 </div>
 <template id="lead-tpl">
   <form novalidate>
@@ -90,29 +102,54 @@ input[type=email]{min-height:48px;border-radius:999px;border:1px solid var(--lin
 </main>
 <script>
 // <logic>
-// Pure view decision. st = {status, error?, badUrl?, own?, signinDeadline?}; times are epoch ms.
-// status: requested | busy | live | idle (from the Worker); error: the last network call failed;
-// badUrl: the live url was not https; own: false when the Worker said busy (the reply is not about our request).
+// Pure decisions, tested by page.test.mjs. Times are epoch ms.
+// Worker statuses: requested | live (our own request), busy (someone else's), open (a live demo nobody holds),
+// idle (nothing, or our request was dropped).
 var TEN_MIN = 10 * 60 * 1000;
+var EXPIRE_MS = 30 * 60 * 1000;   // the Worker drops a request 30 min after it was made
+var ABANDON_MS = 2 * 60 * 1000;   // ... or after 2 min without a poll from its page
+var MAX_REREQUESTS = 3;           // automatic re-requests per page load (R-P3-19)
+var FAST_MS = 4000;               // poll cadence while our request is requested or live
+var SLOW_MS = 60 * 1000;          // in unavailable, busy, free (R-P3-23)
+var SLOW_FOR_MS = 60 * 60 * 1000; // then stop; "Check again" resumes
 var VISITOR_RE = /^[0-9a-f]{32}$/;
 function validVisitor(v) { return typeof v === "string" && VISITOR_RE.test(v); }
-// A /request reply is usable only with a string status and, unless busy, a well-formed visitor (a 429 body has neither).
+// A /request reply is usable only with a string status and, unless busy, a well-formed visitor.
 function checkRequestReply(r) {
   if (!r || typeof r.status !== "string" || (r.status !== "busy" && !validVisitor(r.visitor))) throw new Error("bad request reply");
   return r;
 }
-// Reload kills the request (pagehide sends page_closed), so the first reply after load being idle for a stored visitor means: request again.
-function shouldRestart(firstReply, hadStoredVisitor, status) { return firstReply === true && hadStoredVisitor === true && status === "idle"; }
+// The page only makes a /request the visitor can see happen (not prerendered, hidden or restored in the background).
+function mayRequest(visibilityState) { return visibilityState === "visible"; }
+// Our own id came back idle or open: the Worker dropped our request (page hidden or asleep past 2 min, a reload or
+// Back, expiry) or a demo is live that nobody holds. k = {status, wasLive, rerequests, visible, nowMs, requestedAtMs,
+// lastOkMs, awaySinceOk}. Returns null (not a drop), "ended" (we had our demo), "rerequest" or "unavailable".
+function ownDrop(k) {
+  if (k.status !== "idle" && k.status !== "open") return null;
+  if (k.wasLive) return "ended";
+  if (k.rerequests >= MAX_REREQUESTS || !k.visible) return "unavailable";
+  if (k.status === "idle") {
+    // Still polling steadily and past 30 minutes: the request simply expired; don't buzz the owner again.
+    var steady = !k.awaySinceOk && typeof k.lastOkMs === "number" && k.nowMs - k.lastOkMs < ABANDON_MS;
+    var expired = typeof k.requestedAtMs === "number" && k.nowMs - k.requestedAtMs >= EXPIRE_MS - 10000;
+    if (steady && expired) return "unavailable";
+  }
+  return "rerequest";
+}
 // One network operation (/request or /status) at a time: enter() fails while one is in flight.
 function makeGate() { var busy = false; return { enter: function () { if (busy) return false; busy = true; return true; }, leave: function () { busy = false; }, busy: function () { return busy; } }; }
 // A busy reply to a request must not wipe an id that a successful request already stored.
 function busyClearsVisitor(currentVisitor) { return !validVisitor(currentVisitor); }
+// st = {status, error?, badUrl?, limited?, own?, wasLive?, signinDeadline?}. error: the last network call failed;
+// badUrl: the live url was not https; limited: /request answered 429; own: false when the reply is not about a
+// request of ours (the Worker said busy and we poll without an id); wasLive: our own request reached live.
 function nextView(st, nowMs, videoPlaying, requestedAtMs) {
   if (st && (st.error || st.badUrl)) return "error";
+  if (st && st.limited) return "unavailable";
   var s = st && st.status;
   if (s === "busy") return "busy";
-  if (st && st.own === false) return s === "idle" || s === "live" ? "busy" : "waiting"; // not our request: never redirect or give up for it
-  if (s === "idle") return "unavailable"; // our own request was abandoned, expired or cleared
+  if (st && st.own === false) return s === "idle" || s === "open" ? "free" : s === "live" ? "busy" : "waiting"; // never redirect for someone else
+  if (s === "idle" || s === "open") return st.wasLive ? "ended" : "unavailable"; // ours ended, or was dropped and not re-requested
   if (s === "live") {
     var d = st.signinDeadline ? Date.parse(st.signinDeadline) : NaN;
     if (!isNaN(d) && nowMs >= d) return "unavailable";
@@ -120,6 +157,21 @@ function nextView(st, nowMs, videoPlaying, requestedAtMs) {
   }
   if (requestedAtMs !== undefined && nowMs - requestedAtMs >= TEN_MIN) return "unavailable";
   return "waiting";
+}
+// When to poll next. k = {view, own, status, error, backoffMs, limited, nowMs, slowSinceMs}. Returns
+// {delayMs (null: stop, "Check again" shows), slowSinceMs (when the 60 s cadence began, null while fast)}.
+function pollPlan(k) {
+  if (k.limited || k.view === "ended") return { delayMs: null, slowSinceMs: k.slowSinceMs };
+  if (k.error) return { delayMs: k.backoffMs, slowSinceMs: k.slowSinceMs };
+  if (k.status === undefined || (k.own && (k.status === "requested" || k.status === "live"))) return { delayMs: FAST_MS, slowSinceMs: null };
+  var since = typeof k.slowSinceMs === "number" ? k.slowSinceMs : k.nowMs;
+  return { delayMs: k.nowMs - since >= SLOW_FOR_MS ? null : SLOW_MS, slowSinceMs: since };
+}
+// "Check again": a /request when we hold no request (after a 429, or ours was dropped), else one poll.
+function checkAgainAction(k) {
+  if (k.limited) return "request";
+  if (k.own) return (k.status === "idle" || k.status === "open") && !k.wasLive ? "request" : "poll";
+  return k.busyKnown ? "poll" : "request";
 }
 var BACKOFF = { first: 4000, max: 30000, next: function (ms) { return Math.min(ms * 2, BACKOFF.max); } };
 // </logic>
@@ -131,7 +183,7 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var announce = $("live");
-  $("readme").href = README_URL;
+  document.querySelectorAll("[data-readme]").forEach(function (a) { a.href = README_URL; });
 
   // visitor id: sessionStorage, memory fallback when storage is blocked
   var memVisitor = null;
@@ -151,23 +203,30 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
   }
 
   var visitor = getVisitor();
-  var hadStored = !!visitor;
-  var firstReply = true;
   var own = !!visitor;          // false when we have no request of our own (busy, or none made yet)
   var busyKnown = false;        // the Worker said busy; poll /status without a visitor, wait for "Try again"
   var badUrl = false;
   var last = null;              // last status reply
   var netError = false;
+  var limited = false;          // /request answered 429: unavailable, no polling until "Check again" (R-P3-22)
+  var stopped = false;          // polling stopped (R-P3-23); "Check again" resumes it
+  var slowSince = null;         // when the 60 s cadence began
+  var wasLive = false;          // our own request reached live, so live -> idle means it ended (R-P3-25)
+  var rerequests = 0;           // automatic re-requests this page load (R-P3-19)
+  var lastOkAt;                 // when our own request last answered requested or live
+  var awaySinceOk = true;       // hidden, frozen or reloaded since then: the Worker may have dropped us
   var requestedAt;              // epoch ms, derived from elapsedS
   var videoPlaying = false;
   var current = "";
   var delay = BACKOFF.first;
   var pollTimer = null, tickTimer = null;
   var redirected = false;
+  var visible = function () { return mayRequest(document.visibilityState); };
 
   function api(path, opts) {
     return fetch(WORKER_URL + path, opts).then(function (r) {
-      if (!r.ok && r.status !== 429) throw new Error("http " + r.status);
+      if (r.status === 429) { var e = new Error("http 429"); e.limited = true; throw e; }
+      if (!r.ok) throw new Error("http " + r.status);
       return r.json();
     });
   }
@@ -186,6 +245,8 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
     banner: "The live demo is ready",
     unavailable: "The owner couldn't be reached right now and will contact you soon",
     busy: "A demo is in progress, try again in a bit",
+    free: "The demo is free now",
+    ended: "This demo has ended. Thanks for trying it!",
     error: "The demo service can't be reached right now. Retrying…",
     redirect: "The live demo is ready"
   };
@@ -196,11 +257,14 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
     announce.textContent = copy[view] || "";
   }
   function render() {
-    var st = last ? { status: last.status, signinDeadline: last.signinDeadline, error: netError, badUrl: badUrl, own: own } : { error: netError, badUrl: badUrl };
+    var st = last
+      ? { status: last.status, signinDeadline: last.signinDeadline, error: netError, badUrl: badUrl, limited: limited, own: own, wasLive: wasLive }
+      : { error: netError, badUrl: badUrl, limited: limited };
     var view = nextView(st, Date.now(), videoPlaying, requestedAt);
     if (view === "redirect") return go(last.url);
     show(view);
-    if (view === "waiting" && requestedAt !== undefined) $("elapsed").textContent = fmt((Date.now() - requestedAt) / 1000);
+    $("check").hidden = !(stopped && (view === "unavailable" || view === "busy" || view === "free"));
+    if (view === "waiting") $("elapsed").textContent = requestedAt === undefined ? "0:00" : fmt((Date.now() - requestedAt) / 1000);
     if (view === "banner") {
       var left = (Date.parse(last.signinDeadline) - Date.now()) / 1000;
       $("countdown").textContent = isNaN(left) ? "" : "Open within " + fmt(left);
@@ -240,57 +304,102 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
     if (typeof r.elapsedS === "number") requestedAt = Date.now() - r.elapsedS * 1000;
     else if (requestedAt === undefined && r.status === "requested") requestedAt = Date.now();
   }
-  function failure() { if (netError) delay = BACKOFF.next(delay); netError = true; }
+  // A reply about our own request: remember when it was last alive, and whether it reached live.
+  function noteOwn(r) {
+    if (r.status === "requested" || r.status === "live") { lastOkAt = Date.now(); awaySinceOk = !visible(); }
+    if (r.status === "live") wasLive = true;
+  }
+  // Forget a request the Worker no longer holds, before asking for a new one.
+  function dropOwn() { clearVisitor(); visitor = null; own = false; last = null; requestedAt = undefined; }
+  function failure(e) {
+    if (e && e.limited) { limited = true; netError = false; return; }
+    if (netError) delay = BACKOFF.next(delay);
+    netError = true;
+  }
   function requestDemo() {
     return post("/request", {}).then(checkRequestReply).then(function (r) {
+      limited = false;
       if (r.status === "busy") {
         if (busyClearsVisitor(visitor)) { own = false; busyKnown = true; visitor = null; clearVisitor(); }
         else return; // we already hold a successful request; the busy reply is stale
       }
-      else { visitor = r.visitor; own = true; busyKnown = false; setVisitor(visitor); }
+      else { visitor = r.visitor; own = true; busyKnown = false; setVisitor(visitor); noteOwn(r); }
       apply(r);
     });
+  }
+  // The operation a poll makes: our own status (re-requesting when the Worker dropped us), someone else's, or the
+  // first /request.
+  function operation() {
+    if (own && visitor) return api("/status?visitor=" + encodeURIComponent(visitor)).then(function (r) {
+      var act = ownDrop({ status: r.status, wasLive: wasLive, rerequests: rerequests, visible: visible(), nowMs: Date.now(),
+        requestedAtMs: requestedAt, lastOkMs: lastOkAt, awaySinceOk: awaySinceOk });
+      if (act === "rerequest") { rerequests++; dropOwn(); return requestDemo(); }
+      noteOwn(r);
+      apply(r);
+    });
+    if (busyKnown) return api("/status").then(apply); // not ours: only "Try again" requests
+    return requestDemo();
   }
   var gate = makeGate();
   function schedule() {
     clearTimeout(pollTimer); // exactly one pending poll at any time
-    if (!redirected) pollTimer = setTimeout(poll, netError ? delay : BACKOFF.first);
+    if (redirected) return;
+    var plan = pollPlan({ view: current, own: own, status: last ? last.status : undefined, error: netError, backoffMs: delay,
+      limited: limited, nowMs: Date.now(), slowSinceMs: slowSince });
+    slowSince = plan.slowSinceMs;
+    if (plan.delayMs === null) { stopped = true; render(); return; }
+    pollTimer = setTimeout(poll, plan.delayMs);
   }
+  function finish() { gate.leave(); render(); schedule(); }
   function poll() {
-    if (redirected || !gate.enter()) return;
-    var p;
-    if (own && visitor) p = api("/status?visitor=" + encodeURIComponent(visitor)).then(function (r) {
-      var restart = shouldRestart(firstReply, hadStored, r.status);
-      firstReply = false;
-      if (restart) { clearVisitor(); visitor = null; own = false; return requestDemo(); }
-      apply(r);
-    });
-    else if (busyKnown) p = api("/status").then(apply); // not ours: only the "Try again" button requests
-    else p = requestDemo();
-    p.catch(failure).then(function () {
-      gate.leave();
-      render();
-      schedule();
-    });
+    if (redirected || stopped) return;
+    if (!own && !busyKnown && !visible()) return; // a /request waits until the page is seen; visibilitychange resumes
+    if (!gate.enter()) return;
+    operation().catch(failure).then(finish);
+  }
+  // Poll now instead of at the next tick (page shown again), through the same gate and chain.
+  function pollNow() {
+    if (redirected || stopped || !WORKER_URL || gate.busy()) return; // an operation in flight schedules the next poll
+    clearTimeout(pollTimer);
+    poll();
   }
   function start() {
     show("waiting");
     if (!WORKER_URL) { netError = true; render(); return; } // no network calls without a Worker
-    poll(); // a stored visitor is polled at once; otherwise this makes the first /request
+    poll(); // a stored visitor is polled at once; otherwise the first /request, once the page is visible
   }
-  $("again").addEventListener("click", function () {
-    var btn = $("again");
+  // A user action: resumes polling (cadence restarts) and runs one operation through the gate.
+  function userAction(btn, op) {
     if (redirected || !gate.enter()) return; // ignored while a /request or /status is in flight
     clearTimeout(pollTimer);
+    stopped = false; slowSince = null;
     btn.disabled = true;
-    requestDemo().catch(failure).then(function () {
-      gate.leave();
-      btn.disabled = false;
-      render();
-      schedule();
+    op().catch(failure).then(function () { btn.disabled = false; finish(); });
+  }
+  document.querySelectorAll("[data-again]").forEach(function (btn) {
+    btn.addEventListener("click", function () { userAction(btn, function () { limited = false; return requestDemo(); }); });
+  });
+  $("check").addEventListener("click", function () {
+    var btn = this;
+    userAction(btn, function () {
+      var act = checkAgainAction({ limited: limited, own: own, busyKnown: busyKnown, status: last && last.status, wasLive: wasLive });
+      limited = false;
+      if (act === "request") { if (own) dropOwn(); return requestDemo(); }
+      return operation();
     });
   });
   tickTimer = setInterval(function () { if (!redirected) render(); }, 1000);
+
+  // ---------- coming back (R-P3-19) ----------
+  document.addEventListener("visibilitychange", function () {
+    if (!visible()) { awaySinceOk = true; return; }
+    pollNow();
+  });
+  addEventListener("pageshow", function (e) {
+    if (!e.persisted) return; // restored from the back/forward cache: pagehide told the Worker we left
+    awaySinceOk = true;
+    pollNow();
+  });
 
   // ---------- banner ----------
   $("open").addEventListener("click", function () {
@@ -305,7 +414,7 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
       box.innerHTML = "";
       var p = document.createElement("p");
       p.textContent = "Walkthrough video coming soon. In the meantime, read the ";
-      var a = document.createElement("a"); a.href = README_URL; a.textContent = "README"; p.appendChild(a); p.appendChild(document.createTextNode("."));
+      var a = document.createElement("a"); a.href = README_URL; a.target = "_blank"; a.rel = "noopener"; a.textContent = "README"; p.appendChild(a); p.appendChild(document.createTextNode("."));
       box.appendChild(p);
       announce.textContent = "Walkthrough video coming soon";
       return;
@@ -332,6 +441,7 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
 
   // ---------- leaving ----------
   addEventListener("pagehide", function () {
+    awaySinceOk = true;
     if (redirected || !WORKER_URL || !visitor || !own) return;
     try { navigator.sendBeacon(WORKER_URL + "/event", JSON.stringify({ visitor: visitor, type: "page_closed" })); } catch (e) {}
   });
