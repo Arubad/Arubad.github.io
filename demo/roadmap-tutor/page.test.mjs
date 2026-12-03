@@ -84,9 +84,37 @@ test("R-P3-19: open -> re-request, even after the request expired", () => {
   assert.equal(drop({ status: "open" }), "rerequest");
   assert.equal(drop({ status: "open", requestedAtMs: req(31 * MIN) }), "rerequest");
 });
-test("R-P3-19: idle while polling steadily past 30 minutes is an expiry -> unavailable", () => {
-  assert.equal(drop({ requestedAtMs: req(30 * MIN) }), "unavailable");
+test("R-P3-19: idle while polling steadily past 30 minutes is an expiry", () => {
+  assert.equal(drop({ requestedAtMs: req(30 * MIN) }), "expired");
   assert.equal(nextView({ status: "idle", own: true }, NOW, false, req(30 * MIN)), "unavailable");
+});
+test("R-P3-28: after an expiry, later idle replies never re-request, even once the steady clock lapses", () => {
+  // the page polls every 60 s once unavailable: the 2nd slow poll is past ABANDON_MS since the last requested reply
+  assert.equal(drop({ expired: true, lastOkMs: NOW - 2 * MIN - 4000, requestedAtMs: req(32 * MIN) }), "expired");
+  assert.equal(drop({ expired: true, lastOkMs: NOW - 10 * MIN, requestedAtMs: req(40 * MIN) }), "expired");
+  // hidden and shown again after the expiry: still not a drop to recover from
+  assert.equal(drop({ expired: true, awaySinceOk: true, requestedAtMs: req(45 * MIN) }), "expired");
+  assert.equal(drop({ expired: true, awaySinceOk: true, visible: false }), "expired");
+});
+test("R-P3-28: the expiry polling loop re-requests nothing", () => {
+  // The page's loop: FAST_MS polls while requested, the Worker expires the request at 30 min, then SLOW_MS polls.
+  const start = NOW;
+  let t = start, lastOk, expired = false, rerequests = 0;
+  for (; t < start + 30 * MIN; t += FAST_MS) lastOk = t; // requested replies
+  for (const end = t + SLOW_FOR_MS; t < end; t += SLOW_MS) {
+    const act = ownDrop({ status: "idle", wasLive: false, rerequests, visible: true, nowMs: t,
+      requestedAtMs: start, lastOkMs: lastOk, awaySinceOk: false, expired });
+    if (act === "rerequest") rerequests++;
+    if (act === "expired") expired = true;
+  }
+  assert.equal(rerequests, 0);
+  assert.equal(expired, true);
+});
+test("R-P3-28: an expiry does not stop a re-request when a demo is open", () => {
+  assert.equal(drop({ status: "open", expired: true, requestedAtMs: req(31 * MIN) }), "rerequest");
+});
+test("R-P3-28: a live-then-idle request is ended, not expired", () => {
+  assert.equal(drop({ wasLive: true, expired: true }), "ended");
 });
 test("R-P3-19: at most 3 automatic re-requests per page load", () => {
   assert.equal(MAX_REREQUESTS, 3);

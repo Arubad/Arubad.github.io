@@ -123,16 +123,20 @@ function checkRequestReply(r) {
 function mayRequest(visibilityState) { return visibilityState === "visible"; }
 // Our own id came back idle or open: the Worker dropped our request (page hidden or asleep past 2 min, a reload or
 // Back, expiry) or a demo is live that nobody holds. k = {status, wasLive, rerequests, visible, nowMs, requestedAtMs,
-// lastOkMs, awaySinceOk}. Returns null (not a drop), "ended" (we had our demo), "rerequest" or "unavailable".
+// lastOkMs, awaySinceOk, expired}. Returns null (not a drop), "ended" (we had our demo), "expired" (our request ran
+// out; the page latches this in k.expired), "rerequest" or "unavailable".
 function ownDrop(k) {
   if (k.status !== "idle" && k.status !== "open") return null;
   if (k.wasLive) return "ended";
+  // Once expired, idle stays expired (R-P3-28): later slow polls are past ABANDON_MS since the last requested
+  // reply and would otherwise read as a drop while away, re-requesting and buzzing the owner up to 3 times.
+  if (k.status === "idle" && k.expired) return "expired";
   if (k.rerequests >= MAX_REREQUESTS || !k.visible) return "unavailable";
   if (k.status === "idle") {
     // Still polling steadily and past 30 minutes: the request simply expired; don't buzz the owner again.
     var steady = !k.awaySinceOk && typeof k.lastOkMs === "number" && k.nowMs - k.lastOkMs < ABANDON_MS;
     var expired = typeof k.requestedAtMs === "number" && k.nowMs - k.requestedAtMs >= EXPIRE_MS - 10000;
-    if (steady && expired) return "unavailable";
+    if (steady && expired) return "expired";
   }
   return "rerequest";
 }
@@ -215,6 +219,7 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
   var rerequests = 0;           // automatic re-requests this page load (R-P3-19)
   var lastOkAt;                 // when our own request last answered requested or live
   var awaySinceOk = true;       // hidden, frozen or reloaded since then: the Worker may have dropped us
+  var expired = false;          // our request ran out at 30 min: idle no longer re-requests until a new request (R-P3-28)
   var requestedAt;              // epoch ms, derived from elapsedS
   var videoPlaying = false;
   var current = "";
@@ -323,7 +328,7 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
         if (busyClearsVisitor(visitor)) { own = false; busyKnown = true; visitor = null; clearVisitor(); }
         else return; // we already hold a successful request; the busy reply is stale
       }
-      else { visitor = r.visitor; own = true; busyKnown = false; setVisitor(visitor); noteOwn(r); }
+      else { visitor = r.visitor; own = true; busyKnown = false; expired = false; setVisitor(visitor); noteOwn(r); }
       apply(r);
     });
   }
@@ -332,8 +337,9 @@ var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
   function operation() {
     if (own && visitor) return api("/status?visitor=" + encodeURIComponent(visitor)).then(function (r) {
       var act = ownDrop({ status: r.status, wasLive: wasLive, rerequests: rerequests, visible: visible(), nowMs: Date.now(),
-        requestedAtMs: requestedAt, lastOkMs: lastOkAt, awaySinceOk: awaySinceOk });
+        requestedAtMs: requestedAt, lastOkMs: lastOkAt, awaySinceOk: awaySinceOk, expired: expired });
       if (act === "rerequest") { rerequests++; dropOwn(); return requestDemo(); }
+      if (act === "expired") expired = true;
       noteOwn(r);
       apply(r);
     });
