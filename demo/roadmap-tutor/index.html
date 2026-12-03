@@ -180,9 +180,9 @@ function checkAgainAction(k) {
 var BACKOFF = { first: 4000, max: 30000, next: function (ms) { return Math.min(ms * 2, BACKOFF.max); } };
 // </logic>
 
-var WORKER_URL = "";
+var WORKER_URL = "https://roadmap-tutor-demo.tutorbot.workers.dev";
 var VIDEO_ID = "";
-var README_URL = "https://github.com/Arubad/SDE_agent#roadmap-tutor-platform";
+var README_URL = "https://github.com/Arubad/Tutor_Agent#roadmap-tutor-platform";
 
 (function () {
   var $ = function (id) { return document.getElementById(id); };
